@@ -18,7 +18,7 @@ labels: bug
 ```
 
 **Tu equipo**
-- Distribución:
+- Distribución (por ejemplo, Garuda, CachyOS, EndeavourOS):
 - Escritorio / compositor (por ejemplo, Hyprland con end-4):
 - Versión de Nova (⚙ Ajustes → Actualizaciones, o `git describe --tags --always`):
 

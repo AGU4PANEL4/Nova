@@ -1,7 +1,7 @@
 # Historial de cambios
 
 Aquí se anota lo que trae cada versión de Nova. Las versiones siguen [SemVer](https://semver.org/lang/es/) (`MAYOR.MENOR.PARCHE`, con `-alpha.N` / `-beta.N` / `-rc.N`
-mientras no es definitiva); cómo se numeran y se publican está en [docs/PUBLICAR.md](docs/PUBLICAR.md).
+mientras no es definitiva).
 
 ## [Sin publicar]
 

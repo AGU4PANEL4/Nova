@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instalador para Garuda/Arch. Uso: ./install.sh
+# Instalador para Arch y derivadas (Garuda, CachyOS…). Uso: ./install.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 

@@ -8,7 +8,7 @@
 
 Habla con tu PC, interrúmpela cuando quieras, pídele que busque en la web, recuerde cosas, vigile páginas, entienda tu pantalla y controle el equipo.
 
-![Linux](https://img.shields.io/badge/Linux-Arch%20%2F%20Garuda-89b4fa?style=flat-square&logo=archlinux&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-Arch%20y%20derivadas-89b4fa?style=flat-square&logo=archlinux&logoColor=white)
 ![Hyprland](https://img.shields.io/badge/Hyprland-Wayland-cba6f7?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.12-a6e3a1?style=flat-square&logo=python&logoColor=white)
 ![Gratis](https://img.shields.io/badge/APIs-gratis-f9e2af?style=flat-square)
@@ -52,7 +52,8 @@ Habla con tu PC, interrúmpela cuando quieras, pídele que busque en la web, rec
 
 ## 📦 Requisitos
 
-- **Arch Linux o derivadas** (Garuda, EndeavourOS…) con **Wayland**. Está pensado para **Hyprland**; la ventana funciona en otros escritorios, pero algunas funciones (modo mini, control de ventanas) son de Hyprland.
+- **Arch Linux o una distribución basada en Arch** (Garuda, CachyOS, EndeavourOS…) con **Wayland**. Nova se desarrolla y se prueba en **Garuda y CachyOS**, ambas con Hyprland; en otras derivadas de Arch debería funcionar igual, y en cualquier otra distribución puede fallar (el instalador usa `pacman`).
+- Está pensada para **Hyprland**; la ventana funciona en otros escritorios, pero algunas funciones (modo mini, control de ventanas) son de Hyprland.
 - Un micrófono.
 - Una **clave gratuita de Groq** (sin tarjeta): <https://console.groq.com/keys>. La de Gemini es opcional (respaldo): <https://aistudio.google.com/apikey>.
 - Espacio en disco y conexión la primera vez: el instalador descarga el entorno Python, la voz y el modelo del nombre.

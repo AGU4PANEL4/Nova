@@ -46,3 +46,6 @@ nova-reporte-*.txt
 *.onnx.json
 *.gguf
 *.wav
+
+# Guía personal de publicación (no se sube)
+docs/PUBLICAR.md
