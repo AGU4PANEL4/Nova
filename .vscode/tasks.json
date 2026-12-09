@@ -1,0 +1,56 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Despertar asistente (como el atajo de teclado)",
+      "type": "shell",
+      "command": "${workspaceFolder}/wake.sh",
+      "problemMatcher": []
+    },
+    {
+      "label": "Instalar dependencias",
+      "type": "shell",
+      "command": "${workspaceFolder}/install.sh",
+      "problemMatcher": []
+    },
+    {
+      "label": "Levantar SearXNG",
+      "type": "shell",
+      "command": "sudo docker compose -f deploy/docker-compose.yml up -d",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Ver temporizadores activos",
+      "type": "shell",
+      "command": "systemctl --user list-timers 'asistente-*' --no-pager",
+      "problemMatcher": []
+    },
+    {
+      "label": "Ejecutar las pruebas",
+      "type": "shell",
+      "command": "${workspaceFolder}/scripts/tests.sh",
+      "problemMatcher": []
+    },
+    {
+      "label": "Diagnóstico (doctor)",
+      "type": "shell",
+      "command": "${workspaceFolder}/run.sh --doctor",
+      "problemMatcher": []
+    },
+    {
+      "label": "Autoarranque: instalar",
+      "type": "shell",
+      "command": "${workspaceFolder}/autostart.sh install",
+      "problemMatcher": []
+    },
+    {
+      "label": "Autoarranque: ver registro",
+      "type": "shell",
+      "command": "${workspaceFolder}/autostart.sh logs",
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+# Rutinas de Nova. Cada una es un «modo» que ejecuta sus pasos en orden SIN gastar tokens del modelo.
+# Se activan con la voz («modo estudio»), escribiendo la frase, o con su botón en la pestaña Control.
+# Este archivo se recarga solo al guardarlo. Copia de partida: routines.example.toml (en la carpeta del programa).
+#
+# Campos de cada rutina:
+#   nombre  = título que se muestra en el botón
+#   icono   = camera region lock globe terminal folder music chart sun clock bolt timer sparkle volume search play
+#   color   = blue mauve pink teal green yellow peach red
+#   frases  = lo que dices para activarla (por defecto, el nombre)
+#   decir   = lo que dice al empezar (opcional)
+#   pasos   = lista de pasos, uno por línea, en este orden
+#
+# Pasos disponibles:
+#   { abrir = "editor" }                  abre una app (nombre, o 'navegador', 'terminal', 'archivos'…)
+#   { brillo = 40 }   { volumen = 25 }    nivel de 0 a 100
+#   { silenciar = true }                  true silencia el sonido, false lo activa
+#   { media = "pause" }                   play | pause | play-pause | next | previous
+#   { workspace = 2 }                     cambia de escritorio
+#   { temporizador = "25m Pomodoro" }     «25m», «1h30», «45s» + mensaje del aviso
+#   { esperar = 2 }                       pausa de 1 a 30 segundos
+#   { decir = "Vamos" }                   dice una frase en ese punto
+#   { bloquear = true }                   bloquea la pantalla
+#   { caelestia = "scheme set -n catppuccin" }   solo: scheme, wallpaper, toggle
+
+[estudio]
+nombre = "Estudio"
+icono = "bolt"
+color = "mauve"
+frases = ["modo estudio", "a estudiar", "ponte en modo estudio"]
+decir = "Modo estudio. Pomodoro de 25 minutos en marcha."
+pasos = [
+  { abrir = "editor" },
+  { abrir = "terminal" },
+  { brillo = 45 },
+  { volumen = 25 },
+  { temporizador = "25m Pomodoro terminado: descansa 5 minutos" },
+]
+
+[descanso]
+nombre = "Descanso"
+icono = "sun"
+color = "green"
+frases = ["modo descanso", "hora de descansar", "tomar un descanso"]  # ojo: no uses «pausa» sola, es el comando para pausar la música
+decir = "Descanso de cinco minutos. Estira las piernas."
+pasos = [
+  { media = "pause" },
+  { brillo = 60 },
+  { temporizador = "5m Se acabó el descanso" },
+]
+
+[juego]
+nombre = "Juego"
+icono = "play"
+color = "peach"
+frases = ["modo juego", "a jugar"]
+decir = "Modo juego."
+pasos = [
+  { abrir = "steam" },
+  { abrir = "discord" },
+  { brillo = 80 },
+  { volumen = 60 },
+]
+
+[noche]
+nombre = "Noche"
+icono = "clock"
+color = "blue"
+frases = ["modo noche"]
+decir = "Modo noche. Bajo el brillo y el volumen."
+pasos = [
+  { media = "pause" },
+  { brillo = 15 },
+  { volumen = 20 },
+]
+
+[manana]
+nombre = "Mañana"
+icono = "sun"
+color = "yellow"
+frases = ["modo mañana", "empieza el día"]
+pasos = [
+  { resumen = true },
+  { musica = "música tranquila para la mañana" },
+]

@@ -1,0 +1,48 @@
+# ── Secretos y datos tuyos: NUNCA se suben ─────────────────────────────
+.env
+.env.*
+!.env.example
+
+# ── Lo que crea el instalador (se descarga en cada equipo) ─────────────
+.venv/
+venv/
+# voces de Piper, modelo de Vosk y binarios descargados (ntfy, etc.)
+/voices/
+/models/
+/bin/
+/backups/
+
+# ── Python ─────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ── Editor y sistema ───────────────────────────────────────────────────
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# ── Registros, temporales y paquetes sueltos ───────────────────────────
+*.log
+*.tmp
+*.zip
+*.tar.gz
+
+# ── Reportes y copias que genera Nova (pueden incluir lo que dijiste) ──
+nova-reporte-*.txt
+*.corrupto
+*.bak
+*.lock
+
+# ── Modelos y audios sueltos (si caen fuera de voices/ o models/) ──────
+*.onnx
+*.onnx.json
+*.gguf
+*.wav

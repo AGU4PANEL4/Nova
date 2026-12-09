@@ -1,0 +1,10 @@
+# Opcional: SearXNG local (buscador sin límites). Levantar con: docker compose -f deploy/docker-compose.yml up -d
+name: asistente   # el mismo nombre de proyecto que cuando el archivo estaba en la raíz: Docker reutiliza el contenedor
+services:
+  searxng:
+    image: searxng/searxng:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8080"
+    volumes:
+      - ./searxng:/etc/searxng

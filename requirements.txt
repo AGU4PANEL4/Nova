@@ -1,0 +1,14 @@
+openai>=1.50
+faster-whisper
+sounddevice
+numpy
+python-dotenv
+requests
+trafilatura
+ddgs
+piper-tts
+PySide6-Essentials
+tomli; python_version < "3.11"
+pillow
+vosk
+qrcode

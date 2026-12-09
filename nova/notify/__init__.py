@@ -1,0 +1,1 @@
+"""Avisos al celular (ntfy)."""

@@ -1,0 +1,14 @@
+[Unit]
+Description=Nova, asistente de voz
+After=default.target pipewire.service wireplumber.service
+
+[Service]
+Type=simple
+WorkingDirectory=__DIR__
+ExecStart=__DIR__/start-session.sh
+# Si falla (p. ej. sin red al arrancar) reintenta; si cierras la ventana a propósito no se vuelve a abrir solo
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

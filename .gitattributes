@@ -1,0 +1,5 @@
+# Los scripts y el código siempre con saltos de línea de Linux
+* text=auto eol=lf
+*.sh text eol=lf
+*.png binary
+*.onnx binary
