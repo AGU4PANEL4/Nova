@@ -17,12 +17,21 @@ from nova.core import atomic, config
 
 TOOLS, FUNCS = [], {}
 confirm_hook = lambda question: False  # main.py lo reemplaza (confirmación por voz o teclado)
+need_info_hook = lambda info: None  # el motor lo reemplaza: enseña en pantalla una tarjeta para completar lo que falta (hora, día…)
+
+
+def _need_info(kind, **info):
+    """Avisa a la ventana de que falta un dato, con lo que ya se sabe. Nunca estorba: si no hay ventana o falla, la pregunta sigue siendo por voz."""
+    try:
+        need_info_hook({"kind": kind, **info})
+    except Exception as e:  # noqa: BLE001
+        print(f"[tarjeta] {type(e).__name__}: {e}")
 
 STATE = Path.home() / ".local/share/asistente/timers.json"
 
 
 # Herramientas cuyo resultado ya es una frase en español lista para decir (ver DIRECT_REPLIES)
-DIRECT = {"trigger_manage", "agenda_query", "focus_mode", "find_files", "open_file", "watch_create", "watch_cancel", "sys_watch", "notes", "reminder", "music", "routine_create", "routine_delete", "phone_send", "set_timer", "set_reminder_at", "cancel_timer", "hypr_workspace", "window_action", "focus_window", "window_place", "window_misc",
+DIRECT = {"trigger_manage", "agenda_query", "focus_mode", "find_files", "open_file", "convert_file", "watch_create", "watch_cancel", "sys_watch", "notes", "reminder", "music", "routine_create", "routine_delete", "phone_send", "set_timer", "set_reminder_at", "cancel_timer", "hypr_workspace", "window_action", "focus_window", "window_place", "window_misc",
           "open_app", "volume", "brightness", "screenshot"}
 
 
@@ -54,7 +63,7 @@ BAD_RESULT = ("Error", "No encontré", "no está instalada", "No pude", "No hay 
 
 # Acciones que cambian el sistema o la memoria: se bloquean si en esta conversación se acaba de leer contenido de internet
 # (una página podría traer instrucciones escondidas dirigidas al modelo).
-SENSITIVE = {"trigger_manage", "focus_mode", "open_file", "system_power", "window_action", "window_place", "window_misc", "open_app", "caelestia_cmd", "remember", "forget", "watch_create", "watch_cancel", "sys_watch", "routine_create", "routine_delete", "phone_send", "music_player",
+SENSITIVE = {"trigger_manage", "focus_mode", "open_file", "convert_file", "system_power", "window_action", "window_place", "window_misc", "open_app", "caelestia_cmd", "remember", "forget", "watch_create", "watch_cancel", "sys_watch", "routine_create", "routine_delete", "phone_send", "music_player",
              "look_at_screen", "notes", "reminder", "music"}  # mirar la pantalla: una web no debe poder pedirlo y filtrar lo que se ve
 UNTRUSTED = {"agenda_query", "find_files", "web_research", "research_sources", "watch_list", "look_at_screen", "read_clipboard", "read_selection"}  # watch_list trae resúmenes hechos con datos de internet  # herramientas cuyo resultado es texto que no controla el usuario
 BLOCKED = ("Bloqueado por seguridad: acabo de leer contenido de internet y no es de fiar. "
@@ -115,10 +124,15 @@ def _fmt(seconds):
     return " ".join(p for p in parts if p) or "0 s"
 
 
-def _run_unit(seconds, message, unit):
+def _run_unit(seconds, message, unit, at=None):
+    """Programa el aviso en systemd (suena aunque Nova esté cerrada). Los temporizadores cuentan segundos desde ahora; un recordatorio se programa a la HORA
+    de pared (`at`, un timestamp): así, si el equipo se suspende por la noche, a las 9:00 suena a las 9:00 y no 8 horas después (los segundos de systemd
+    no avanzan mientras el equipo duerme)."""
+    when = f"--on-active={int(max(1, seconds))}s"
+    if at and at - time.time() > 2:
+        when = "--on-calendar=" + datetime.fromtimestamp(at).strftime("%Y-%m-%d %H:%M:%S")
     sh([
-        "systemd-run", "--user", f"--unit={unit}", "--collect",
-        f"--on-active={int(max(1, seconds))}s", "--timer-property=AccuracySec=1s",
+        "systemd-run", "--user", f"--unit={unit}", "--collect", when, "--timer-property=AccuracySec=1s",
         sys.executable, str(config.BASE / "scripts" / "alert.py"), unit, message,
     ])
 
@@ -132,12 +146,14 @@ def _prune(items):
 _UNIT_SEQ = itertools.count()
 
 
-def _schedule(seconds, message):
+def _schedule(seconds, message, kind="timer", fire_at=None):
+    """kind: «timer» (cuenta atrás) o «reminder» (a una fecha y hora). Por dentro es lo mismo (una unidad de systemd), pero cada uno se
+    enseña en su sitio: los temporizadores con cuenta atrás y los recordatorios con la fecha y la hora a la que suenan."""
     seconds = int(max(1, seconds))
     unit = f"asistente-{int(time.time() * 1000)}-{next(_UNIT_SEQ)}"  # el contador evita nombres repetidos si dos salen en el mismo milisegundo
-    _run_unit(seconds, message, unit)
+    _run_unit(seconds, message, unit, at=fire_at if kind == "reminder" else None)
     _update(lambda cur: [t for t in _prune(cur) if t["unit"] != unit]
-            + [{"unit": unit, "message": message, "fire_at": time.time() + seconds, "total": seconds}])
+            + [{"unit": unit, "message": message, "fire_at": fire_at or time.time() + seconds, "total": seconds, "kind": kind}])
     return seconds
 
 
@@ -156,23 +172,40 @@ def restore_timers():
                 active = subprocess.run(["systemctl", "--user", "is-active", f"{t['unit']}.timer"],
                                         capture_output=True, text=True, timeout=5).stdout.strip() == "active"
                 if not active:
-                    _run_unit(t["fire_at"] - now, t["message"], t["unit"])
+                    _run_unit(t["fire_at"] - now, t["message"], t["unit"], at=t["fire_at"] if t.get("kind") == "reminder" else None)
             except Exception:
                 pass
             keep.append(t)
         else:
-            missed.append({"message": t["message"], "late": now - t["fire_at"]})
+            missed.append({"message": t["message"], "late": now - t["fire_at"], "kind": t.get("kind", "timer")})
     keep_units = {t["unit"] for t in keep}
     _update(lambda cur: [t for t in cur if t["unit"] in keep_units or t["fire_at"] > now])  # los vencidos se van; lo añadido entre medias se conserva
     return missed
 
 
-def timers_active():
-    return sorted((t for t in _load() if t["fire_at"] > time.time()), key=lambda t: t["fire_at"])
+def timers_active(kind="timer"):
+    """Lo pendiente, por orden de hora. kind: «timer» (por defecto), «reminder» o None para todo."""
+    return sorted((t for t in _load() if t["fire_at"] > time.time() and (kind is None or t.get("kind", "timer") == kind)), key=lambda t: t["fire_at"])
+
+
+def timer_kind(unit):
+    for t in _load():
+        if t["unit"] == unit:
+            return t.get("kind", "timer")
+    return "timer"
 
 
 def timer_add(seconds, message):
     return _schedule(seconds, message)
+
+
+def reminder_add_at(when, message):
+    """Recordatorio único a una fecha y hora (datetime local). Devuelve la hora a la que sonará (timestamp)."""
+    seconds = (when - datetime.now()).total_seconds()
+    if seconds <= 0:
+        raise ValueError("esa hora ya pasó")
+    _schedule(seconds, message, kind="reminder", fire_at=when.timestamp())  # la hora exacta que se pidió, no «ahora + segundos»
+    return when.timestamp()
 
 
 def timer_cancel_unit(unit):
@@ -199,18 +232,24 @@ def set_timer(message, hours=0, minutes=0, seconds=0):
 
 
 @tool("set_reminder_at",
-      "Crea un recordatorio para una fecha y hora concretas (hora local).",
+      "Crea un recordatorio para una fecha y hora concretas (hora local). NUNCA inventes el día ni la hora: si el usuario no dijo la hora (o el día), "
+      "NO llames a esta herramienta; pregúntale lo que falta y créalo cuando responda.",
       {"datetime": {"type": "string", "description": "Formato YYYY-MM-DD HH:MM"},
-       "message": {"type": "string"}},
-      ["datetime", "message"])
-def set_reminder_at(datetime, message):  # noqa: A002
+       "message": {"type": "string"},
+       "user_gave_date_and_time": {"type": "boolean", "description": "true SOLO si el usuario dijo explícitamente el día y la hora (o se deducen de «en 2 horas», «mañana a las 9»). false si los supones."}},
+      ["datetime", "message", "user_gave_date_and_time"])
+def set_reminder_at(datetime, message, user_gave_date_and_time=False):  # noqa: A002
     from datetime import datetime as dt
+    if not user_gave_date_and_time:
+        _need_info("reminder", text=message, repeat="once")
+        return "Error: faltan el día o la hora. No los inventes: pregúntale al usuario cuándo quiere el recordatorio (día y hora) y créalo con lo que responda."
     target = dt.strptime(datetime.strip(), "%Y-%m-%d %H:%M")
     delta = (target - dt.now()).total_seconds()
     if delta <= 0:
         return "Error: esa hora ya pasó."
-    _schedule(delta, message)
-    return f"Recordatorio creado para {target:%d/%m %H:%M} (en {_fmt(delta)})."
+    _schedule(delta, message, kind="reminder", fire_at=target.timestamp())
+    from nova.features import when
+    return f"Recordatorio creado para {when.when_text(target.timestamp())}."
 
 
 @tool("list_timers", "Lista los temporizadores y recordatorios pendientes.")
@@ -218,10 +257,13 @@ def list_timers():
     items = [t for t in _load() if t["fire_at"] > time.time()]
     if not items:
         return "No hay temporizadores ni recordatorios pendientes."
-    return "\n".join(
-        f"- {t['message']} (en {_fmt(t['fire_at'] - time.time())}, a las {datetime.fromtimestamp(t['fire_at']):%H:%M})"
-        for t in items
-    )
+    from nova.features import when
+
+    def line(t):
+        if t.get("kind") == "reminder":  # un recordatorio se dice con su fecha y hora, no con una cuenta atrás
+            return f"- Recordatorio: {t['message']} ({when.when_text(t['fire_at'])})"
+        return f"- Temporizador: {t['message']} (en {_fmt(t['fire_at'] - time.time())}, a las {datetime.fromtimestamp(t['fire_at']):%H:%M})"
+    return "\n".join(line(t) for t in sorted(items, key=lambda t: t["fire_at"]))
 
 
 @tool("cancel_timer", "Cancela un temporizador o recordatorio buscándolo por parte de su mensaje.",
@@ -368,23 +410,48 @@ def notes_tool(action, text="", lista=None):
     return (f"{'Tachado' if action == 'done' else 'Borrado'}: {', '.join(done)}." if done else "No encontré esa nota.")
 
 
-@tool("reminder", "Recordatorios a una hora, únicos o recurrentes (todos los lunes a las 9). Acciones: add, list, cancel.",
-      {"action": {"type": "string", "enum": ["add", "list", "cancel"]},
-       "text": {"type": "string", "description": "Qué recordar (o parte para cancel)"},
+@tool("reminder", "Recordatorios a una hora, únicos o recurrentes (todos los lunes a las 9). Acciones: add, list, cancel, "
+                  "snooze (posponer N minutos: el que nombres o, sin texto, el último que sonó), move (cambiarle la hora y/o el día).",
+      {"action": {"type": "string", "enum": ["add", "list", "cancel", "snooze", "move"]},
+       "text": {"type": "string", "description": "Qué recordar (o parte del texto para cancel, snooze o move)"},
+       "minutes": {"type": "number", "description": "Solo snooze: cuántos minutos posponer"},
        "time": {"type": "string", "description": "Hora en 24 h, ej: 09:00"},
        "repeat": {"type": "string", "enum": ["once", "daily", "weekdays", "weekly", "monthly"]},
        "days": {"type": "array", "items": {"type": "string"}, "description": "Solo weekly: lunes, martes…"},
        "date": {"type": "string", "description": "AAAA-MM-DD (único o día del mes)"}},
       ["action"])
-def reminder_tool(action, text="", time=None, repeat="once", days=None, date=None):  # noqa: A002
-    from nova.features import notes
+def reminder_tool(action, text="", time=None, repeat="once", days=None, date=None, minutes=None):  # noqa: A002
+    from nova.features import notes, reminders, when
     if action == "list":
         return notes.reminders_text()
+    if action == "snooze":
+        if not minutes or minutes <= 0:
+            return "Error: faltan los minutos. Pregúntale al usuario cuánto quiere posponerlo."
+        try:
+            what, ts = reminders.snooze(float(minutes), text or "")
+        except ValueError as e:
+            return f"Error: {e}."
+        return f"Pospuesto: «{what}» sonará {when.when_text(ts)}."
+    if action == "move":
+        if not text:
+            return "Error: falta cuál recordatorio mover. Pregúntaselo al usuario."
+        if not time and not date:
+            return "Error: falta la nueva hora o el nuevo día. No los inventes: pregúntale al usuario."
+        try:
+            what, ts = reminders.move(text, time, date)
+        except ValueError as e:
+            return f"Error: {e}."
+        return f"Cambiado: «{what}» ahora suena {when.when_text(ts)}."
     if not text:
-        return "Error: falta el texto."
+        return "Error: falta el texto. Pregúntale al usuario qué quiere recordar."
     if action == "cancel":
         out = notes.cancel_reminder(text)
         return f"Cancelado: {', '.join(out)}." if out else "No encontré ese recordatorio."
+    if not time:
+        _need_info("reminder", text=text, date=date or "", repeat=repeat, days=list(days or []))
+        return "Error: falta la hora. No la inventes: pregúntale al usuario a qué hora (y qué día, si no lo dijo) y créalo con lo que responda."
+    if repeat == "weekly" and not days:
+        return "Error: faltan los días de la semana. Pregúntale al usuario qué días quiere el recordatorio."
     rem, new = notes.add_reminder(text, time or "", repeat, days, date)
     return f"Listo: {notes.describe(rem)}, «{rem['text']}»." if new else "Ya tenía ese recordatorio."
 
@@ -594,6 +661,41 @@ def open_file(number):
         return str(e)
 
 
+@tool("convert_file",
+      "Convierte un archivo del usuario a otro formato (pdf, docx, odt, txt, pptx, xlsx, png, jpg…), todo en su equipo. Lo busca por nombre, tipo y fecha, o por su número en la última lista.",
+      {"request": {"type": "string", "description": "El archivo, con las palabras del usuario: 'el informe en word que descargué ayer'"},
+       "to": {"type": "string", "description": "Formato de destino: pdf, docx, odt, txt, pptx, xlsx, png, jpg, webp…"},
+       "number": {"type": "integer", "description": "Número del archivo en la última lista mostrada (si el usuario dice 'el segundo')"}}, ["to"])
+def convert_file(to, request="", number=None):
+    from nova.system import convert, files
+    try:
+        if number:
+            if not files.LAST or not 1 <= int(number) <= len(files.LAST):
+                return "No encontré ese número en la lista. Dime qué archivo quieres convertir."
+            path = files.LAST[int(number) - 1]
+        else:
+            req = files.parse_request(request or "")
+            found = files.search(req, limit=4)
+            files.set_last(found)
+            if not found:
+                return "No encontré ningún archivo así."
+            if not files.confident(found, req):
+                top = ", ".join(f"{i}: {files.spoken_name(f)}" for i, f in enumerate(found[:3], 1))
+                return f"No pude elegir uno solo: encontré {len(found)}. {top}. Dime cuál convierto."
+            path = found[0].path
+        out = convert.convert(path, to)
+    except convert.NeedsPassword:
+        return ("No pude convertirlo: tiene contraseña. Ábrelo en Control → Convertir y escríbela ahí; no me la digas por voz ni por chat, "
+                "así se queda solo en tu equipo.")
+    except convert.ConvertError as e:
+        return f"No pude convertirlo: {e}"
+    except Exception as e:
+        return f"No pude convertirlo: {type(e).__name__}"
+    home = str(Path.home())
+    shown = "~" + str(out)[len(home):] if str(out).startswith(home + os.sep) else str(out)
+    return f"Listo, lo guardé en {shown}. Todo se hizo en tu equipo."
+
+
 @tool("focus_mode",
       "Modo concentración (pomodoro): silencia las notificaciones y cuenta el tiempo, con descansos y música de fondo opcional. Acciones: start, stop, status, skip.",
       {"action": {"type": "string", "enum": ["start", "stop", "status", "skip"]},
@@ -799,7 +901,7 @@ def screenshot(region=False):
         sh(["grim", str(f)])
     if shutil.which("wl-copy"):
         with open(f, "rb") as fh:
-            subprocess.run(["wl-copy", "--type", "image/png"], stdin=fh, timeout=10)
+            subprocess.run(["wl-copy", "--type", "image/png"], stdin=fh, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, start_new_session=True)
     return f"Captura guardada en {f} y copiada al portapapeles."
 
 
@@ -867,6 +969,7 @@ _SHORT = {
     "focus_mode": "Modo concentración/pomodoro (action: start|stop|status|skip; minutes, break_minutes, cycles, music).",
     "find_files": "Busca/abre archivos del usuario por nombre, tipo y fecha (request en sus palabras; open=true abre el mejor).",
     "open_file": "Abre uno de los archivos mostrados por su número.",
+    "convert_file": "Convierte un archivo a otro formato en local (to: pdf|docx|odt|txt|pptx|xlsx|png|jpg…; request en sus palabras, o number de la lista).",
     "window_place": "Coloca la ventana activa (position: left|right|top|bottom|top_left|top_right|bottom_left|bottom_right|center|maximize|tile).",
     "window_misc": "Fija/mueve la ventana activa, la envía a otro monitor o al scratchpad, o cambia de ventana.",
     "list_windows": "Lista las ventanas abiertas.",
@@ -908,7 +1011,7 @@ _slim()
 
 # ── Herramientas opcionales: solo se envían al modelo cuando la frase (o la charla reciente) las menciona.
 # Cada herramienta pesa ~90 tokens en CADA petición, y en el plan gratuito los tokens por minuto son el límite.
-OPTIONAL = {"look_at_screen": "screen", "trigger_manage": "triggers", "agenda_query": "agenda", "focus_mode": "focus", "find_files": "files", "open_file": "files", "sys_watch": "sysw", "watch_create": "watch", "watch_list": "watch", "watch_cancel": "watch",
+OPTIONAL = {"look_at_screen": "screen", "trigger_manage": "triggers", "agenda_query": "agenda", "focus_mode": "focus", "find_files": "files", "open_file": "files", "convert_file": "convert", "sys_watch": "sysw", "watch_create": "watch", "watch_list": "watch", "watch_cancel": "watch",
             "notes": "notes", "reminder": "reminder", "weather": "weather", "music": "music", "read_clipboard": "clip", "read_selection": "clip", "routine_create": "routine", "routine_delete": "routine", "phone_send": "phone", "music_player": "player", "research_sources": "sources"}
 TRIGGERS = {
     "player": r"reproductor|\bplayer\b",
@@ -919,6 +1022,7 @@ TRIGGERS = {
     "agenda": r"agenda|calendario|evento|reunion|\bcita\b|citas|compromiso|proxima|proximo",
     "focus": r"concentra|pomodoro|enfoque|\bfoco\b|estudiar|no molestar",
     "files": r"archivo|documento|\bpdf|descarg|\bfoto|imagen|video|carpeta|contrato|donde (deje|guarde)",
+    "convert": r"convierte|convertir|convertid|conversion|pasa(lo|la)? a (pdf|word|docx|odt|texto|txt|powerpoint|pptx|excel|xlsx|png|jpg|jpeg|webp)|exporta|\ba (pdf|word|docx)\b",
     "sysw": r"bateria|descarga|proceso|programa|compil|disco|\bram\b|memoria|temperatura|internet|wifi|conexion|\bred\b|cargador|cargad|termine|acabe|avisa|vigila",
     "notes": r"\bnota|anota|apunta|\blista|compra|tarea|pendiente|tacha|borra|quita|elimina",
     "reminder": r"recuerd|recordatorio|todos los|\bcada\b|lunes|martes|miercoles|jueves|viernes|sabado|domingo|diari|semanal|mensual|avisa",

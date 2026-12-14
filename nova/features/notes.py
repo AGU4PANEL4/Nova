@@ -251,6 +251,36 @@ def add_reminder(text, time_str, repeat="once", days=None, on_date=None, now=Non
     return rem, True
 
 
+def reschedule(rid, when):
+    """Mueve un recordatorio ÚNICO a otro día y hora (`when`: datetime). Devuelve el recordatorio o None si no existe."""
+    with _lock:
+        data = _read(REMS)
+        for r in data["items"]:
+            if r["id"] == rid and r["active"] and r["repeat"] == "once":
+                r["time"], r["date"], r["next_fire"] = f"{when:%H:%M}", when.date().isoformat(), when.timestamp()
+                _write(REMS, data)
+                return dict(r)
+    return None
+
+
+def set_time(rid, time_str, now=None):
+    """Cambia la hora de un recordatorio que se repite (el próximo aviso se recalcula). Devuelve el recordatorio o None."""
+    hhmm = parse_time(time_str)
+    now = now or datetime.now()
+    with _lock:
+        data = _read(REMS)
+        for r in data["items"]:
+            if r["id"] == rid and r["active"] and r["repeat"] != "once":
+                r["time"] = hhmm
+                nxt = next_fire(r, now)
+                if nxt is None:
+                    return None
+                r["next_fire"] = nxt.timestamp()
+                _write(REMS, data)
+                return dict(r)
+    return None
+
+
 def active_reminders():
     with _lock:
         return sorted((r for r in _read(REMS)["items"] if r["active"]), key=lambda r: r["next_fire"])

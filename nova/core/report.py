@@ -140,6 +140,11 @@ def diagnostico(mic=False):
     return _ANSI.sub("", buf.getvalue())
 
 
+def latencia():
+    from nova.core import latency
+    return latency.summary()
+
+
 def eventos():
     lines = eventlog.tail(100)
     return lines or ["(aún no hay registro: se crea al usar Nova con ./run.sh; este reporte no incluye lo que pasó antes de activarlo)"]
@@ -149,7 +154,7 @@ def build(mic=False):
     head = (f"REPORTE DE NOVA · {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
             "Las claves y tokens van tapados. Las últimas líneas del registro pueden incluir frases que dijiste: revísalo antes de compartirlo.\n")
     parts = [head]
-    for title, fn in (("Sistema", sistema), ("Hyprland y modo mini", hyprland), ("Música", musica), ("Voz", voz), ("Rutinas", rutinas),
+    for title, fn in (("Sistema", sistema), ("Hyprland y modo mini", hyprland), ("Música", musica), ("Voz", voz), ("Latencia de los turnos", latencia), ("Rutinas", rutinas),
                       ("Configuración (sin secretos)", configuracion), ("Diagnóstico (--doctor)", lambda: diagnostico(mic)),
                       ("Últimos eventos (consola de Nova)", eventos)):
         parts.append(_section(title, fn))
@@ -165,7 +170,7 @@ def run(mic=False, out_dir=None):
     copied = False
     if shutil.which("wl-copy"):
         try:
-            subprocess.run(["wl-copy"], input=text, text=True, timeout=5)
+            subprocess.run(["wl-copy"], input=text, text=True, timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             copied = True
         except (OSError, subprocess.SubprocessError):
             pass

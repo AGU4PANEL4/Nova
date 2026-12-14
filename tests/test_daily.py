@@ -12,7 +12,7 @@ from nova.features import briefing
 from nova.voice import dictation
 from nova.ai import intents
 from nova.system import music
-from nova.features import notes
+from nova.features import notes, reminders
 from nova.ai import tools
 
 
@@ -40,6 +40,7 @@ def fresh():
     d = Path(tempfile.mkdtemp())
     notes.DIR, notes.NOTES, notes.REMS = d, d / "notes.json", d / "reminders.json"
     briefing.PLACE_PATH = d / "place.json"
+    reminders.LAST = d / "last_reminder.json"  # que las pruebas no escriban en tu carpeta real
     briefing._cache.update(key=None)
 
 
@@ -494,8 +495,60 @@ class EngineDaily(Isolated):
     def test_note_and_greeting_run_locally(self):
         self.e.start_turn("añade leche a la lista de compras")
         self.e.turn_thread.join(5)
-        self.assertEqual(self.sp.said, ["Anotado: leche en compras."])
+        self.assertEqual(self.sp.said[0], "Anotado: leche en compras.")
+        self.assertIn(self.sp.said[1], self.e.FOLLOWUPS)  # al terminar lo pedido, deja claro que sigue atenta
+        self.assertEqual(len(self.sp.said), 2)
         self.assertEqual(self.a.history[0], "añade leche a la lista de compras")
+
+    def test_the_followup_can_be_turned_off(self):
+        from nova.core import config
+        old, config.FOLLOWUP_MODE = config.FOLLOWUP_MODE, "off"
+        try:
+            self.e.start_turn("añade pan a la lista de compras")
+            self.e.turn_thread.join(5)
+        finally:
+            config.FOLLOWUP_MODE = old
+        self.assertEqual(len(self.sp.said), 1)
+
+    def test_the_followup_can_be_a_sound_instead_of_words(self):
+        from nova.core import config
+        dings = []
+        old, config.FOLLOWUP_MODE = config.FOLLOWUP_MODE, "sound"
+        self.eng.chime.play = lambda: dings.append(1)
+        try:
+            self.e.start_turn("añade pan a la lista de compras")
+            self.e.turn_thread.join(5)
+        finally:
+            config.FOLLOWUP_MODE = old
+        self.assertEqual(self.sp.said, ["Anotado: pan en compras."])  # no habla de más
+        self.assertEqual(dings, [1])
+
+    def test_no_thanks_right_after_the_followup_closes_the_conversation(self):
+        e = self.e
+        e.start_turn("añade pan a la lista de compras")
+        e.turn_thread.join(5)
+        self.assertGreater(e._awaiting_more, 0)                      # preguntó «¿algo más?» y espera la respuesta
+        e.conv_until = time.time() + 100
+        e.start_turn("no, gracias")
+        e.turn_thread.join(5)
+        self.assertIn(self.sp.said[-1], intents.BYE_REPLIES)
+        self.assertEqual(e.conv_until, 0.0)                          # cerró: ya no escucha sin «Nova»
+        self.assertEqual(e._awaiting_more, 0.0)
+
+    def test_no_thanks_without_a_question_is_just_a_normal_sentence(self):
+        self.assertIsNone(self.e._local_job("no, gracias"))           # nadie preguntó nada: no cierra por su cuenta
+        self.e._awaiting_more = time.time() - 600                    # una pregunta vieja tampoco cuenta
+        self.assertIsNone(self.e._local_job("no, gracias"))
+
+    def test_the_card_hook_is_connected_and_turns_are_measured(self):
+        from nova.core import latency
+        got = []
+        latency.PATH = Path(tempfile.mkdtemp()) / "lat.jsonl"
+        self.e.start_turn("añade leche a la lista de compras")
+        self.e.turn_thread.join(5)
+        rows = latency.rows()
+        self.assertEqual([r["kind"] for r in rows], ["local"])
+        self.assertNotIn("leche", latency.PATH.read_text(encoding="utf-8"))  # solo tiempos: nunca lo que dijiste
 
     def test_farewell_closes_the_conversation_until_wake_word(self):
         e = self.e

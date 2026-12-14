@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QRectF, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QKeySequence, QLinearGradient, QPainter, QPen, QShortcut
-from PySide6.QtWidgets import QCheckBox, QComboBox as _QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox as _QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLineEdit, QStackedWidget, QVBoxLayout, QWidget
 
 from nova.core import appctl
 from nova.core import config
@@ -1433,10 +1433,19 @@ class WakeSection(Section):
         self.engine.addItem("Whisper (como hasta ahora)", "whisper")
         self.engine.addItem("Detector ligero Vosk", "vosk")
         self.engine.setCurrentIndex(1 if self._saved_engine == "vosk" else 0)
+        self._saved_pos = config.WAKE_POSITION
+        self.pos = QComboBox()
+        self.pos.setStyleSheet(COMBO_CSS)
+        self.pos.addItem("Mi nombre al empezar o terminar la frase (menos falsos avisos)", "edges")
+        self.pos.addItem("Mi nombre en cualquier parte de la frase", "anywhere")
+        self.pos.setCurrentIndex(1 if self._saved_pos == "anywhere" else 0)
+        self.pos.activated.connect(lambda _: self.changed.emit())
         self.btn = chip("Probar detector (6 s)", "yellow")
         self.v.addWidget(_label("Palabras de activación (separadas por comas)", DIM))
         self.v.addWidget(self.words)
         self.v.addWidget(self.engine)
+        self.v.addWidget(_label("Cuándo cuenta el nombre (si se activa sola, deja «al empezar o terminar»)", DIM, True))
+        self.v.addWidget(self.pos)
         self.row(self.status, self.btn)
         self.engine.activated.connect(lambda _: self.changed.emit())
         self.words.textChanged.connect(lambda _: self.changed.emit())
@@ -1450,14 +1459,17 @@ class WakeSection(Section):
         return ", ".join(w.strip().lower() for w in self.words.text().split(",") if w.strip())
 
     def dirty(self):
-        return self.engine.currentData() != self._saved_engine or (bool(self._words()) and self._words() != self._saved_words)
+        return (self.engine.currentData() != self._saved_engine or (bool(self._words()) and self._words() != self._saved_words)
+                or self.pos.currentData() != self._saved_pos)
 
     def revert(self):
         self.words.setText(self._saved_words)
         self.engine.setCurrentIndex(1 if self._saved_engine == "vosk" else 0)
+        self.pos.setCurrentIndex(1 if self._saved_pos == "anywhere" else 0)
 
     def apply(self, cb):
-        values = {"WAKE_ENGINE": self.engine.currentData()}
+        values = {"WAKE_ENGINE": self.engine.currentData(), "WAKE_POSITION": self.pos.currentData()}
+        config.WAKE_POSITION = self._saved_pos = values["WAKE_POSITION"]  # se lee en cada frase: vale al instante
         if self._words():
             values["WAKE_WORDS"] = self._words()
         envfile.set_values(values)
@@ -1520,6 +1532,15 @@ class OptionsSection(Section):
         self._select_startup()
         self.startup.activated.connect(lambda _: self.changed.emit())
         self.v.addWidget(self.startup)
+        self.v.addWidget(_label("Al terminar lo que le pides, Nova…", DIM, True))
+        self.follow = QComboBox()
+        self.follow.setStyleSheet(COMBO_CSS)
+        for key, text in (("voice", "lo dice y pregunta «¿algo más?»"), ("sound", "hace un «ding» corto, sin hablar"), ("off", "no dice nada (solo escucha)")):
+            self.follow.addItem(text, key)
+        self._saved_follow = envfile.read().get("FOLLOWUP_MODE", config.FOLLOWUP_MODE)
+        self._select_follow()
+        self.follow.activated.connect(lambda _: self.changed.emit())
+        self.v.addWidget(self.follow)
 
     def _diag(self):
         """Copia al portapapeles lo que Hyprland ve y el registro del modo mini, para pegarlo en el chat si falla."""
@@ -1551,6 +1572,10 @@ class OptionsSection(Section):
             self.say("✔ Listo. Cierra y abre Nova para ver el ícono en la barra y en el buscador.", "ok")
         run_bg(branding.repair, done)
 
+    def _select_follow(self):
+        i = self.follow.findData(self._saved_follow)
+        self.follow.setCurrentIndex(i if i >= 0 else 0)
+
     def _select_startup(self):
         i = self.startup.findData(self._saved_startup)
         self.startup.setCurrentIndex(i if i >= 0 else 0)
@@ -1563,12 +1588,14 @@ class OptionsSection(Section):
 
     def dirty(self):
         return (any(self.boxes[k].isChecked() != self._saved(k, d, kind) for k, _, d, kind in self.TOGGLES)
-                or (self.startup.currentData() or "") != self._saved_startup)
+                or (self.startup.currentData() or "") != self._saved_startup
+                or (self.follow.currentData() or "voice") != self._saved_follow)
 
     def revert(self):
         for k, _, d, kind in self.TOGGLES:
             self.boxes[k].setChecked(self._saved(k, d, kind))
         self._select_startup()
+        self._select_follow()
 
     def apply(self, cb):
         env, ui_changed = {}, False
@@ -1588,9 +1615,64 @@ class OptionsSection(Section):
         if chosen != self._saved_startup:  # solo se lee al arrancar: no hace falta reiniciar para guardarla
             envfile.set_values({"STARTUP_ROUTINE": chosen})
             self._saved_startup = chosen
+        mode = self.follow.currentData() or "voice"
+        if mode != self._saved_follow:  # se lee en cada turno: vale al instante, sin reiniciar
+            envfile.set_values({"FOLLOWUP_MODE": mode})
+            config.FOLLOWUP_MODE, config.FOLLOWUP = mode, mode != "off"
+            self._saved_follow = mode
         if ui_changed:
             self.ui_changed.emit()
         cb(True)
+
+
+class BackupSection(Section):
+    """Copia de seguridad en un .zip: tus notas, recordatorios, memoria, rutinas y ajustes. Las claves solo van si lo marcas."""
+
+    def __init__(self):
+        super().__init__("Copia de seguridad", "Guarda tus notas, recordatorios, memoria, rutinas y ajustes en un solo archivo, "
+                         "para no perder nada al reinstalar o cambiar de distro.", "teal")
+        self.keys = QCheckBox("Incluir mis claves (trátala como contraseña)")
+        self.keys.setStyleSheet(CHECK_CSS)
+        self.v.addWidget(self.keys)
+        self.go_export = chip("Guardar copia…", "green", 140)
+        self.go_export.clicked.connect(self._export)
+        self.go_import = chip("Restaurar una copia…", "blue", 170)
+        self.go_import.clicked.connect(self._import)
+        self.row(self.go_export, self.go_import, stretch_first=False)
+        self.v.addWidget(self.status)
+
+    def _export(self):
+        import time
+        from nova.core import backup
+        name = f"nova-copia-{time.strftime('%Y%m%d')}.zip"
+        path, _ = QFileDialog.getSaveFileName(self, "Guardar copia de seguridad", str(Path.home() / name), "Copia de Nova (*.zip)")
+        if not path:
+            return
+        with_keys = self.keys.isChecked()
+        self.say("Guardando…", "wait")
+
+        def done(res):
+            ok, val = res
+            if not ok:
+                return self.say(f"✘ {val}", "err")
+            self.say(f"✔ Guardada en {val[0]}" + ("" if with_keys else " (sin claves)"), "ok")
+        run_bg(lambda: backup.export(path, with_keys), done)
+
+    def _import(self):
+        from nova.core import backup
+        path, _ = QFileDialog.getOpenFileName(self, "Restaurar copia de seguridad", str(Path.home()), "Copia de Nova (*.zip)")
+        if not path:
+            return
+        self.say("Restaurando…", "wait")
+
+        def done(res):
+            ok, val = res
+            if not ok:
+                return self.say(f"✘ {val}", "err")
+            names, safe = val
+            self.say(f"✔ Restaurado ({len(names)} archivos)." + (f" Lo anterior quedó en {safe}." if safe else ""), "ok")
+            self.needs_restart.emit()
+        run_bg(lambda: backup.restore(path), done)
 
 
 class RestartBanner(GlassCard):
@@ -1761,7 +1843,7 @@ class SettingsPage(QWidget):
         self.options = OptionsSection()
         self.updates = UpdatesSection()
         self.sections = [KeySection(), ProviderSection(), MicSection(), WakeSection(), VoiceSection(engine), CitySection(), MusicSection(), AgendaSection(),
-                         TriggersSection(), PhoneSection(), self.updates, self.options]
+                         TriggersSection(), PhoneSection(), BackupSection(), self.updates, self.options]
         s = self.sections
         self.cats = [
             Cat("claves", "Claves y modelos", "lock", "blue", "Tus claves gratuitas (Groq, Gemini) y cuál responde primero.", [s[0], s[1]],
@@ -1776,10 +1858,10 @@ class SettingsPage(QWidget):
                 "automatizacion disparadores rutinas triggers eventos wifi cargador monitor hora", self._st_auto),
             Cat("celular", "Avisos al celular", "send", "green", "Notificaciones a tu móvil con ntfy.", [s[9]],
                 "celular telefono movil avisos notificaciones ntfy recordatorios temporizadores", self._st_phone),
-            Cat("update", "Actualizaciones", "sparkle", "peach", "Buscar e instalar versiones nuevas de Nova desde GitHub.", [s[10]],
+            Cat("update", "Actualizaciones", "sparkle", "peach", "Buscar e instalar versiones nuevas de Nova desde GitHub.", [s[11]],
                 "actualizaciones actualizar version github git novedades", self._st_update),
-            Cat("opciones", "Ventana y opciones", "sliders", "blue", "Modo mini, interrupciones, vigilancias, ícono y diagnóstico.", [s[11]],
-                "ventana mini opciones icono diagnostico interrumpir vigilancias barra", self._st_options),
+            Cat("opciones", "Ventana y opciones", "sliders", "blue", "Modo mini, interrupciones, vigilancias, ícono, avisos al terminar y copia de seguridad.", [s[12], s[10]],
+                "ventana mini opciones icono diagnostico interrumpir vigilancias barra ding algo mas terminar copia seguridad exportar importar respaldo backup", self._st_options),
         ]
         for sec in s:
             sec.needs_restart.connect(self.banner.show)

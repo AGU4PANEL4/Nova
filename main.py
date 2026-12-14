@@ -96,6 +96,10 @@ def main():
     ap.add_argument("--absolute", action="store_true", help="con --icon: usa la ruta del archivo en vez del nombre del ícono (si tu lanzador no lo encuentra)")
     ap.add_argument("--doctor", action="store_true", help="diagnóstico: revisa claves, audio, herramientas y servicios")
     ap.add_argument("--report", action="store_true", help="guarda en tu carpeta personal un reporte (sistema, Hyprland, música, voz, diagnóstico y últimos eventos) para compartir")
+    ap.add_argument("--latency", action="store_true", help="cuánto tarda Nova en cada etapa de un turno (oír, pensar, hablar) según tus últimas conversaciones")
+    ap.add_argument("--export", nargs="?", const="", metavar="RUTA", help="guarda una copia de seguridad de tus notas, recordatorios, memoria, rutinas y ajustes en un .zip")
+    ap.add_argument("--with-keys", action="store_true", help="con --export: incluye también las claves del .env (guarda el zip como una contraseña)")
+    ap.add_argument("--import", dest="import_zip", metavar="ZIP", help="restaura una copia hecha con --export (antes guarda lo actual aparte)")
     ap.add_argument("--no-mic", action="store_true", help="con --doctor: omite la prueba del micrófono")
     ap.add_argument("--say", action="store_true", help="con --doctor: prueba también la voz")
     ap.add_argument("--phone", action="store_true", help="con --doctor: manda un aviso de prueba al celular")
@@ -106,6 +110,15 @@ def main():
         from nova.ui import branding
         print("\n".join(branding.repair(absolute=args.absolute)))
         sys.exit(0)
+    if args.latency:
+        from nova.core import latency
+        sys.exit(latency.run())
+    if args.export is not None:
+        from nova.core import backup
+        sys.exit(backup.run_export(([args.export] if args.export else []) + (["--with-keys"] if args.with_keys else [])))
+    if args.import_zip:
+        from nova.core import backup
+        sys.exit(backup.run_import(args.import_zip))
     if args.report:
         from nova.core import report
         sys.exit(report.run())

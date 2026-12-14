@@ -15,6 +15,13 @@ def env(key, default=""):
 NAME = env("ASSISTANT_NAME", "Nova")
 WAKE_WORDS = [w.strip().lower() for w in env("WAKE_WORDS", "nova,noba").split(",") if w.strip()]
 CONVERSATION_WINDOW = int(env("CONVERSATION_WINDOW", "25"))
+WAKE_POSITION = env("WAKE_POSITION", "edges").lower()  # edges: el nombre cuenta al EMPEZAR o al TERMINAR la frase (menos falsos avisos) | anywhere: en cualquier parte
+if WAKE_POSITION not in ("edges", "anywhere"):
+    WAKE_POSITION = "edges"
+WAKE_FUZZY = env("WAKE_FUZZY", "1") == "1"  # al empezar la frase vale también algo muy parecido («Noa, qué hora es»), porque Whisper escribe el nombre distinto
+WAKE_FUZZY_MIN = float(env("WAKE_FUZZY_MIN", "0.8"))  # parecido mínimo (0-1) para ese «casi el nombre»; más alto = más estricto
+WAKE_MIN_CONF = float(env("WAKE_MIN_CONF", "0.75"))  # Vosk: seguridad mínima (0-1) para aceptar el nombre cuando Whisper no lo escribió
+STT_NO_SPEECH_MAX = float(env("STT_NO_SPEECH_MAX", "0.6"))  # Whisper: por encima de esta probabilidad de «aquí no hay voz» (y poca confianza) el texto se descarta
 
 GROQ_API_KEY = env("GROQ_API_KEY")
 GROQ_MODEL = env("GROQ_MODEL", "openai/gpt-oss-120b")
@@ -71,6 +78,11 @@ PHONE_TIMERS = env("PHONE_TIMERS", "0") == "1"        # ...y los temporizadores
 PHONE_LONG = env("PHONE_LONG", "1") == "1"            # ...y las tareas largas de Nova cuando terminan (investigaciones, etc.)
 LONG_TASK_SECS = int(env("LONG_TASK_SECS", "45"))     # a partir de cuántos segundos una respuesta cuenta como «tarea larga»
 CURRENCY_WORD = env("CURRENCY_WORD", "pesos")  # cómo se dice «$100» en voz alta: «100 pesos» (o «dólares», «soles», «bolívares»…)
+FOLLOWUP_MODE = env("FOLLOWUP_MODE", "voice" if env("FOLLOWUP", "1") == "1" else "off").lower()  # al terminar lo que pediste: «voice» (lo dice y pregunta «¿algo más?»), «sound» (un ding corto) u «off»
+if FOLLOWUP_MODE not in ("voice", "sound", "off"):
+    FOLLOWUP_MODE = "voice"
+FOLLOWUP = FOLLOWUP_MODE != "off"  # compatibilidad
+SNOOZE_MINUTES = max(1, int(env("SNOOZE_MINUTES", "10")))  # lo que dura «Posponer» en la notificación de un recordatorio
 TRACE_LOCAL = env("TRACE_LOCAL", "1") == "1"  # mostrar «⚡ orden local · …» cuando Nova resuelve algo sin el modelo, para saber por qué hizo eso
 DUCK_MUSIC = env("DUCK_MUSIC", "1") == "1"  # bajar la música mientras Nova te escucha y habla
 DUCK_LEVEL = float(env("DUCK_LEVEL", "0.25"))  # a qué fracción del volumen actual se baja

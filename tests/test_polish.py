@@ -280,7 +280,7 @@ class EngineGating(unittest.TestCase):
             def __init__(self): self.transcribed = []
             def transcribe(self, audio, accurate=True):
                 self.transcribed.append(accurate)
-                return "Noa, qué hora es"
+                return "Mova, qué hora es"
 
         self.e = eng.Engine(Asst(), None, UI(), speak=False)
         self.e.listener = L()
@@ -299,12 +299,12 @@ class EngineGating(unittest.TestCase):
         self.assertEqual((self.e.listener.transcribed, self.started), ([], []))
         self.e.deaf_until = 50.0                                             # pasado el margen vuelve a atender
         self.e._handle_audio(np.zeros(16000, "float32"))
-        self.assertEqual(self.started, ["Noa, qué hora es"])
+        self.assertEqual(self.started, ["Mova, qué hora es"])
 
     def test_name_heard_by_spotter_even_if_whisper_spells_it_differently(self):
         self.e.listener.last_wake = 99.5
         self.e._handle_audio(np.zeros(16000, "float32"))
-        self.assertEqual(self.started, ["Noa, qué hora es"])
+        self.assertEqual(self.started, ["Mova, qué hora es"])
 
     def test_old_hit_does_not_count_and_open_conversation_still_works(self):
         self.e.listener.last_wake = 50.0                      # hace mucho
@@ -312,7 +312,7 @@ class EngineGating(unittest.TestCase):
         self.assertEqual(self.started, [])
         self.e.conv_until = 1e12                              # conversación abierta: no hace falta el nombre
         self.e._handle_audio(np.zeros(16000, "float32"))
-        self.assertEqual(self.started, ["Noa, qué hora es"])
+        self.assertEqual(self.started, ["Mova, qué hora es"])
 
 
 class QtCase(unittest.TestCase):
@@ -1726,7 +1726,7 @@ class RedesignLayout(QtCase):
         w = self.window()
         self.assertGreater(w.tabs.mapTo(w, w.tabs.rect().topLeft()).y(), w.stack.mapTo(w, w.stack.rect().bottomLeft()).y())
         self.assertGreater(w.tabs.y(), w.inputbox.y())
-        self.assertGreaterEqual(w.tabs.width() // len(w.TABS), 60)                    # cada destino tiene sitio para el icono y su nombre
+        self.assertGreaterEqual(w.tabs.width() // len(w.TABS), 54)                    # cada destino (son siete) tiene sitio para el icono y su nombre
         self.assertLess(w.orb.height() + 0, w.ORB_BIG + 1)
 
     def test_every_page_has_the_same_kind_of_header(self):

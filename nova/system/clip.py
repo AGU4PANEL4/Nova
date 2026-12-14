@@ -9,6 +9,7 @@ Qué se protege:
 import re
 import shutil
 import subprocess
+import tempfile
 
 READ_MAX = 6000
 WRITE_MAX = 100_000
@@ -28,6 +29,20 @@ def _run(cmd, data=None, timeout=3):
     if r.returncode != 0:
         raise ClipError((r.stderr or b"").decode(errors="replace").strip() or f"código {r.returncode}")
     return r.stdout
+
+
+def _copy(data, timeout=5):
+    """Pasa `data` a wl-copy. wl-copy se queda en segundo plano para ser el «dueño» de lo copiado y ese proceso hereda las tuberías con las que se
+    le llama: con capture_output se esperaría para siempre a que se cierren y saltaría el tiempo máximo aunque el texto ya esté copiado. Por eso aquí no
+    hay tuberías de salida (los errores van a un archivo temporal) y solo se espera a que termine el proceso principal."""
+    with tempfile.TemporaryFile() as err:
+        try:
+            r = subprocess.run(["wl-copy"], input=data, stdout=subprocess.DEVNULL, stderr=err, timeout=timeout, start_new_session=True)
+        except subprocess.TimeoutExpired:
+            raise ClipError("wl-copy no respondió (¿hay una sesión Wayland activa?)")
+        if r.returncode != 0:
+            err.seek(0)
+            raise ClipError(err.read().decode(errors="replace").strip() or f"código {r.returncode}")
 
 
 def available():
@@ -102,7 +117,7 @@ def write(text):
     t = "".join(c if (c in "\n\t" or (ord(c) >= 32 and ord(c) != 127)) else " " for c in str(text)).strip()
     if not t:
         raise ClipError("no hay nada que copiar")
-    _run(["wl-copy"], data=t[:WRITE_MAX].encode("utf-8"))
+    _copy(t[:WRITE_MAX].encode("utf-8"))
     return min(len(t), WRITE_MAX)
 
 

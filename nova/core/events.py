@@ -15,3 +15,5 @@ class NullUI:
     def toast(self, text): pass         # aviso breve en pantalla
     def confirm(self, question): pass
     def confirm_done(self): pass
+    def need_info(self, info): pass     # falta un dato (la hora de un recordatorio): tarjeta para completarlo tocando
+    def need_info_done(self): pass

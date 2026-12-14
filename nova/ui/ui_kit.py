@@ -54,6 +54,17 @@ def draw_icon(p, name, rect, color, width=1.9):
         p.drawLine(QPointF(0, 2), QPointF(0, -3))
         p.drawLine(QPointF(-3, -9), QPointF(3, -9))
         p.drawLine(QPointF(5.7, -3.7), QPointF(7.5, -5.5))
+    elif name == "bell":  # campana: cuerpo, borde y badajo
+        path = QPainterPath()
+        path.moveTo(-7, 5)
+        path.cubicTo(-5.5, 3, -5.5, -1, -5.5, -3.5)
+        path.cubicTo(-5.5, -7, -3, -8.5, 0, -8.5)
+        path.cubicTo(3, -8.5, 5.5, -7, 5.5, -3.5)
+        path.cubicTo(5.5, -1, 5.5, 3, 7, 5)
+        path.closeSubpath()
+        p.drawPath(path)
+        p.drawLine(QPointF(0, -10.5), QPointF(0, -8.5))
+        p.drawArc(R(-2.6, 5.4, 5.2, 5), 180 * 16, 180 * 16)
     elif name == "sliders":
         for y, kx in ((-6, -3), (0, 4), (6, -1)):
             p.drawLine(QPointF(-9, y), QPointF(9, y))
@@ -192,6 +203,11 @@ def draw_icon(p, name, rect, color, width=1.9):
     elif name == "search":
         p.drawEllipse(QPointF(-2, -2), 7, 7)
         p.drawLine(QPointF(3, 3), QPointF(9, 9))
+    elif name == "convert":  # dos flechas que se cruzan: de un formato a otro
+        p.drawLine(QPointF(-8, -4), QPointF(7, -4))
+        p.drawPolyline(_poly((3, -8), (8, -4), (3, 0)))
+        p.drawLine(QPointF(8, 5), QPointF(-7, 5))
+        p.drawPolyline(_poly((-3, 1), (-8, 5), (-3, 9)))
     elif name == "bolt":
         p.setBrush(color)
         p.drawPolygon(_poly((2, -10), (-6, 2), (0, 2), (-2, 10), (6, -2), (0, -2)))

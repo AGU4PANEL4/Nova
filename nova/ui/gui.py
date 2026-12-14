@@ -2,7 +2,7 @@
 import html
 import time
 
-from PySide6.QtCore import Property, QEasingCurve, QObject, QPropertyAnimation, QRectF, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import Property, QEasingCurve, QEvent, QObject, QPointF, QPropertyAnimation, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QTextDocument, QTextOption
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
@@ -12,12 +12,16 @@ from nova.system import hyprwin
 from nova.ui import uiprefs
 from nova.features import watches
 from nova.ui.chat import ChatView
+from nova.ui.dropzone import DropZone, local_files
 from nova.ui.orb import LABEL, PALETTE, Orb
 
 # En el modo mini la ventana es pequeña y no se ve el chat: el estado dice qué hacer, no solo qué pasa.
 LABEL_MINI = dict(LABEL, idle=f"Di «{config.WAKE_WORDS[0]}»", listening="Te escucho…", muted="Micrófono apagado")
 from nova.ui.panels import ControlPanel, MemoryPanel, NotesPanel, TimersPanel, WatchPanel
+from nova.ui.reminders_panel import RemindersPanel
 from nova.ui.settings_ui import SettingsPage, Wizard, run_bg
+from nova.ui.hubs import Hub
+from nova.ui.needinfo import NeedInfoCard
 from nova.ui.ui_kit import (Backdrop, ChipButton, FadeStack, GlassCard, GlassInput, GradientTitle, IconButton, InfoPill, StatusPill, TabBar, font, qc)
 
 DIAS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
@@ -31,6 +35,7 @@ class QtUI(QObject):
     sig_tool, sig_tool_done, sig_notice = Signal(str, str), Signal(str, bool), Signal(str)
     sig_emotion, sig_toast, sig_clear = Signal(str), Signal(str), Signal()
     sig_confirm, sig_confirm_done = Signal(str), Signal()
+    sig_need_info, sig_need_info_done = Signal(dict), Signal()
 
     def state(self, s): self.sig_state.emit(s)
     def level(self, x): self.sig_level.emit(float(x))
@@ -45,6 +50,8 @@ class QtUI(QObject):
     def clear_chat(self): self.sig_clear.emit()
     def confirm(self, question): self.sig_confirm.emit(question)
     def confirm_done(self): self.sig_confirm_done.emit()
+    def need_info(self, info): self.sig_need_info.emit(dict(info))
+    def need_info_done(self): self.sig_need_info_done.emit()
 
 
 class SubtitleBar(QWidget):
@@ -167,12 +174,37 @@ class SubtitleBar(QWidget):
         self.timer.start(7000)
 
 
+_DRAG_TYPES = frozenset((QEvent.DragEnter, QEvent.DragMove, QEvent.Drop, QEvent.DragLeave))
+_router = None
+
+
+class _DragRouter(QObject):
+    """Un único filtro para toda la aplicación: lleva los arrastres de archivos a la ventana a la que pertenezca el widget, venga el evento de la
+    ventana o de cualquier widget de dentro (una caja de texto, por ejemplo, se quedaría el arrastre para ella). Así la capa de formatos aparece
+    igual en el modo mini y en el completo. Solo hace algo con eventos de arrastre; el resto pasa sin tocarse."""
+
+    def eventFilter(self, obj, ev):
+        if ev.type() in _DRAG_TYPES and isinstance(obj, QWidget):
+            win = obj.window()
+            if isinstance(win, AssistantWindow):
+                return win._file_drag(obj, ev, ev.type())
+        return False
+
+
+def _install_drag_router():
+    global _router
+    app = QApplication.instance()
+    if _router is None or _router.parent() is not app:
+        _router = _DragRouter(app)
+        app.installEventFilter(_router)
+
+
 class AssistantWindow(QWidget):
-    TABS = (("chat", "Chat"), ("timer", "Timers"), ("sliders", "Control"), ("search", "Vigía"), ("folder", "Notas"),
-        ("sparkle", "Memoria"))
+    # La barra de abajo tiene pocos grupos grandes; cada uno reúne páginas parecidas (ver hubs.py). Una función nueva entra en el grupo al que se parece.
+    TABS = (("chat", "Chat"), ("timer", "Tiempo"), ("sliders", "Sistema"), ("folder", "Personal"))
     ORB_BIG, ORB_SMALL, ORB_MINI = 260, 150, 130
     MINI_SIZE = (380, 330)
-    PAGE_SETTINGS, PAGE_WIZARD = 6, 7
+    PAGE_SETTINGS, PAGE_WIZARD = 4, 5
 
     def __init__(self, ui, engine, setup=False, force_wizard=False):
         super().__init__()
@@ -191,6 +223,11 @@ class AssistantWindow(QWidget):
         self.backdrop = Backdrop(lambda: self.orb.color)
         self.backdrop.setParent(self)
         self.backdrop.lower()
+        self.setAcceptDrops(True)  # arrastrar archivos sobre Nova: se reconocen y se ofrecen los formatos (ver DropZone)
+        self.dropzone = DropZone(self)
+        self.dropzone.convert_requested.connect(self._drop_convert)
+        self.dropzone.open_requested.connect(self.open_converter)
+        _install_drag_router()
 
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 14, 22, 16)
@@ -237,14 +274,18 @@ class AssistantWindow(QWidget):
         self.tabs = TabBar(self.TABS)  # la navegación va abajo (se añade al final del diseño)
 
         self.stack = FadeStack()
-        self.chat, self.timers, self.control, self.watch, self.notes, self.memory = (
-            ChatView(), TimersPanel(), ControlPanel(), WatchPanel(), NotesPanel(), MemoryPanel(engine))
-        for page in (self.chat, self.timers, self.control, self.watch, self.notes, self.memory):
+        self.chat, self.timers, self.reminders, self.control, self.watch, self.notes, self.memory = (
+            ChatView(), TimersPanel(), RemindersPanel(), ControlPanel(), WatchPanel(), NotesPanel(), MemoryPanel(engine))
+        self.hub_time = Hub([("timer", "Timers", self.timers), ("bell", "Recordatorios", self.reminders)])
+        self.hub_system = Hub([("sliders", "Control", self.control), ("search", "Vigía", self.watch)])
+        self.hub_personal = Hub([("folder", "Notas", self.notes), ("sparkle", "Memoria", self.memory)])
+        self.hubs = (self.hub_time, self.hub_system, self.hub_personal)
+        for page in (self.chat,) + self.hubs:
             self.stack.addWidget(page)
         self.stack.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)  # ocupa lo que sobra, sin forzar un alto mínimo
-        for page in (self.chat, self.timers, self.control, self.watch, self.notes, self.memory):
+        for page in (self.chat, self.timers, self.reminders, self.control, self.watch, self.notes, self.memory) + self.hubs:
             page.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
-        self.settings = SettingsPage(engine)  # páginas extra del mismo cuadro: 6 = ajustes, 7 = asistente de primer uso
+        self.settings = SettingsPage(engine)  # páginas extra del mismo cuadro: 4 = ajustes, 5 = asistente de primer uso
         self.stack.addWidget(self.settings)
         self.settings.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)
         root.addWidget(self.stack, 1)
@@ -263,6 +304,10 @@ class AssistantWindow(QWidget):
         cl.addWidget(no)
         self.confirm_box.hide()
         root.addWidget(self.confirm_box)
+
+        # falta un dato (la hora de un recordatorio): tarjeta para completarlo tocando; si lo contestas por voz, se quita sola
+        self.need_box = NeedInfoCard(engine.create_reminder_from_card)
+        root.addWidget(self.need_box)
 
         # aviso de actualización: «Actualizar» / «Ahora no»; nada se instala sin pulsarlo
         self.update_box = GlassCard(16, tint="green")
@@ -330,6 +375,10 @@ class AssistantWindow(QWidget):
         ui.sig_done.connect(self.sub.on_done)
         ui.sig_notice.connect(self.sub.on_notice)
         ui.sig_confirm_done.connect(self.confirm_box.hide)
+        ui.sig_need_info.connect(self.need_box.show_for)
+        ui.sig_need_info_done.connect(self.need_box.dismiss)
+        ui.sig_user.connect(lambda _t: self.need_box.dismiss() if self.need_box.isVisible() else None)
+        self.need_box.created.connect(lambda t: (self.show_toast(f"⏰ Listo: {t[:80]}"), self.orb.react("happy")))
         self.orb.clicked.connect(engine.request_wake)
         self.btn_mute.clicked.connect(self.toggle_mute)
         self.btn_mini.clicked.connect(lambda: self.set_mini(not self.mini))
@@ -348,12 +397,17 @@ class AssistantWindow(QWidget):
         self.tabs.changed.connect(self.set_tab)
         self.tabs.reselected.connect(self.set_tab)
         self.timers.ring.connect(self.on_ring)
-        self.timers.count.connect(lambda n: self.tabs.set_badge(1, n))
+        for k, hub in enumerate(self.hubs, start=1):
+            hub.count.connect(lambda n, k=k: self.tabs.set_badge(k, n))  # la insignia del grupo suma la de sus páginas
+        self.timers.count.connect(lambda n: self.hub_time.set_badge(self.timers, n))
+        self.reminders.count.connect(lambda n: self.hub_time.set_badge(self.reminders, n))
+        self.reminders.ring.connect(self.on_ring)
+        self.reminders.happy.connect(lambda: self.orb.react("happy"))
         self.timers.happy.connect(lambda: self.orb.react("happy"))
-        for panel in (self.timers, self.control, self.watch, self.notes, self.memory):
+        for panel in (self.timers, self.reminders, self.control, self.watch, self.notes, self.memory):
             panel.toast.connect(self.show_toast)
-        self.watch.count.connect(lambda n: self.tabs.set_badge(3, n))
-        self.notes.count.connect(lambda n: self.tabs.set_badge(4, n))
+        self.watch.count.connect(lambda n: self.hub_system.set_badge(self.watch, n))
+        self.notes.count.connect(lambda n: self.hub_personal.set_badge(self.notes, n))
         self.watch_timer = QTimer(self)  # la insignia de la pestaña se actualiza aunque no la mires
         self.watch_timer.timeout.connect(self._refresh_badges)
         self.watch_timer.start(5000)
@@ -507,8 +561,10 @@ class AssistantWindow(QWidget):
 
     def _refresh_badges(self):
         from nova.features import notes
-        self.tabs.set_badge(3, WatchPanel.total())  # vigilancias activas + cumplidas sin «Entendido»
-        self.tabs.set_badge(4, len(notes.active_reminders()) + len(notes.items()))
+        from nova.features import reminders
+        self.hub_time.set_badge(self.reminders, len(reminders.pending()))
+        self.hub_system.set_badge(self.watch, WatchPanel.total())  # vigilancias activas + cumplidas sin «Entendido»
+        self.hub_personal.set_badge(self.notes, len(notes.items()))
 
     def _run_routine(self, rid):
         from nova.features import routines
@@ -521,10 +577,109 @@ class AssistantWindow(QWidget):
         super().resizeEvent(e)
         self.backdrop.setGeometry(self.rect())
         self.backdrop.lower()
+        self.dropzone.setGeometry(self.rect())
+
+    # ───────── arrastrar archivos para convertirlos ─────────
+    def _file_drag(self, obj, ev, t):
+        zone = self.dropzone
+        if self._wizard is not None and self._wizard.isVisible():
+            return False
+        if t == QEvent.DragLeave:
+            if zone.is_active():
+                zone.leave_soon()
+                return True
+            return False
+        mime = ev.mimeData()
+        if not mime.hasUrls():
+            return False
+        pos = QPointF(obj.mapTo(self, ev.position().toPoint()))
+        if t == QEvent.Drop:
+            if not zone.is_active():
+                return False
+            ev.acceptProposedAction()
+            zone.finish(pos)
+            return True
+        paths = local_files(mime)
+        if not paths:
+            return False
+        if not zone.isVisible() or paths != zone.paths:
+            zone.begin(paths)
+        zone.move_to(pos)
+        ev.acceptProposedAction()
+        return True
+
+    def open_converter(self, paths=(), to=""):
+        """Abre la ventana de Convertir (la misma para el atajo de Control y para lo que se arrastra), con los archivos ya puestos."""
+        from nova.ui.convert_dialog import ConvertDialog
+        dlg = getattr(self, "_conv", None)
+        if dlg is None:
+            dlg = self._conv = ConvertDialog(self)
+            dlg.converted.connect(self._toast_converted)  # la ventana se cierra sola al terminar: el resultado lo cuenta Nova
+        if paths:
+            dlg.add_paths(paths)
+        if to and dlg.to.findData(to) >= 0:
+            dlg.to.setCurrentIndex(dlg.to.findData(to))
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        if dlg.pw.isVisible():
+            dlg.pw.setFocus()
+
+    def _toast_converted(self, dests):
+        from pathlib import Path
+        if not dests:
+            return
+        first = Path(dests[0])
+        where = first.parent.name or "/"
+        self.show_toast(f"✔ {first.name} · en {where}" if len(dests) == 1 else f"✔ {len(dests)} archivos convertidos · en {where}")
+
+    def _drop_convert(self, paths, fmt, merge):
+        from pathlib import Path
+        from nova.system import convert
+        self.show_toast("⏳ Convirtiendo…")
+
+        def work():
+            if merge:
+                return [(f"{len(paths)} imágenes", convert.images_to_pdf(paths), "")]
+            out = []
+            for p in paths:
+                try:
+                    out.append((Path(p).name, convert.convert(p, fmt), ""))
+                except convert.ConvertError as e:
+                    out.append((Path(p).name, None, str(e)))
+                except Exception as e:  # noqa: BLE001 - se le dice al usuario
+                    out.append((Path(p).name, None, f"error inesperado ({type(e).__name__})"))
+            return out
+
+        def done(res):
+            ok, val = res
+            if not ok:
+                self.show_toast(f"No pude convertir: {val}")
+                return
+            good = [r for r in val if r[1]]
+            bad = [r for r in val if not r[1]]
+            parts = []
+            if len(good) == 1:
+                parts.append(f"✔ {good[0][1].name} · en {good[0][1].parent.name or '/'}")
+            elif good:
+                parts.append(f"✔ {len(good)} archivos convertidos · en {good[0][1].parent.name or '/'}")
+            parts += [f"✘ {n}: {why}" for n, _, why in bad[:2]]
+            self.show_toast("\n".join(parts))
+        run_bg(work, done)
 
     def mousePressEvent(self, e):  # arrastrar la ventana desde la cabecera (funciona en Wayland)
         if e.button() == Qt.LeftButton and e.position().y() < 62 and self.windowHandle():
             self.windowHandle().startSystemMove()
+
+    def show_panel(self, panel):
+        """Lleva la ventana a una página concreta (elige el grupo de abajo y la página en su selector)."""
+        for k, hub in enumerate(self.hubs, start=1):
+            if panel in hub.panels:
+                hub.show_panel(panel)
+                if self.tabs.cur != k:
+                    self.set_tab(k)
+                    self.tabs.select(k, emit=False)
+                return
 
     def set_tab(self, i):
         if self._page == self.PAGE_SETTINGS:  # estás en Ajustes: si hay cambios sin guardar, pregunta antes de irte

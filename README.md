@@ -29,12 +29,14 @@ Habla con tu PC, interrúmpela cuando quieras, pídele que busque en la web, rec
 |---|---|
 | 🎙️ **Conversación por voz** | La interrumpes cuando quieras. Se despierta diciendo «Nova» o con un atajo de teclado. |
 | 🌐 **Búsqueda web** | Contrasta varias fuentes y te da una respuesta con consenso. |
-| 🧠 **Memoria** | Recuerda lo que le cuentas entre sesiones. Notas y recordatorios recurrentes. |
+| 🧠 **Memoria** | Recuerda lo que le cuentas entre sesiones. Notas y listas. |
+| 🔔 **Recordatorios** | Página propia (grupo «Tiempo»): cada aviso con su fecha y hora («mañana 9:30 llamar al banco»), únicos o que se repiten. Suenan aunque Nova esté cerrada. |
 | ⚡ **Rutinas (modos)** | Listas de pasos que se ejecutan **sin gastar tokens**: «modo concentración», «buenos días»… |
 | 👁️ **Entiende tu pantalla** | Eliges un área con el ratón y te la explica, la traduce, copia su texto o redacta una respuesta. |
 | 🔔 **Vigilancias y avisos** | «Avísame cuando…» y avisos a tu celular (ntfy) cuando algo termina. |
 | 🎵 **Música** | Controla el reproductor que uses; la música baja sola cuando te habla. |
 | 🖥️ **Control del PC** | Ventanas de Hyprland, volumen, brillo, apps, portapapeles, capturas, dictado… |
+| 📁 **Convertir archivos** | Word, Excel, PowerPoint, PDF e imágenes de un formato a otro, y quitar la contraseña de un archivo **si tú das la correcta**. Arrastra un archivo sobre Nova y te enseña a qué formatos puede pasar. Todo en tu equipo: nada se sube a internet. |
 | 🪟 **Ventana propia** | Personaje animado, modo mini con subtítulos, panel de control **personalizable**, ajustes y asistente de primer uso. |
 | 🔄 **Se actualiza desde aquí** | Te avisa cuando hay una versión nueva y **tú decides** si instalarla. |
 
@@ -55,6 +57,7 @@ Habla con tu PC, interrúmpela cuando quieras, pídele que busque en la web, rec
 - **Arch Linux o una distribución basada en Arch** (Garuda, CachyOS, EndeavourOS…) con **Wayland**. Nova se desarrolla y se prueba en **Garuda y CachyOS**, ambas con Hyprland; en otras derivadas de Arch debería funcionar igual, y en cualquier otra distribución puede fallar (el instalador usa `pacman`).
 - Está pensada para **Hyprland**; la ventana funciona en otros escritorios, pero algunas funciones (modo mini, control de ventanas) son de Hyprland.
 - Un micrófono.
+- *(Opcional)* **LibreOffice** para convertir documentos (Word, Excel, PowerPoint ↔ PDF): `sudo pacman -S libreoffice-fresh`. Las imágenes y los PDF se convierten sin él (usan `poppler`, que instala `./install.sh`).
 - Una **clave gratuita de Groq** (sin tarjeta): <https://console.groq.com/keys>. La de Gemini es opcional (respaldo): <https://aistudio.google.com/apikey>.
 - Espacio en disco y conexión la primera vez: el instalador descarga el entorno Python, la voz y el modelo del nombre.
 
@@ -149,6 +152,8 @@ También puedes **escribir** en la ventana. La guía completa de lo que puede ha
 | Síntoma | Qué hacer |
 |---|---|
 | Quiero comprobar que todo está bien | `./run.sh --doctor` (no muestra tus claves) |
+| Quiero saber dónde se va el tiempo de una respuesta | `./run.sh --latency` (medianas por etapa; solo tiempos, nada de lo que dijiste) |
+| Quiero guardar mis notas, recordatorios y ajustes | `./run.sh --export` (o Ajustes → Ventana y opciones → Copia de seguridad); se restaura con `./run.sh --import copia.zip` |
 | Algo falla y quiero reportarlo | `./run.sh --report` guarda un archivo con todo lo necesario (sistema, Hyprland, música, voz y últimos eventos; claves tapadas) |
 | Repetir la configuración inicial | `./run.sh --setup` |
 | El ícono no sale en la barra o el buscador | `./run.sh --icon` y reinicia tu barra (te da el comando exacto) |

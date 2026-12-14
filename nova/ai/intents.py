@@ -141,6 +141,28 @@ def ends_with_farewell(text, max_words=14):
     return bool(n) and len(n.split()) <= max_words and "?" not in text and bool(_BYE_LOOSE_END.search(n))
 
 
+_DECLINE = re.compile(r"^(?:(?:ok|oka|vale|bueno|bien|pues|nova|gracias|muchas gracias|por ahora|por el momento|asi|ya)[ ,]+)*"
+                      r"(?:no(?:[ ,]+(?:gracias|nada|nada mas|por ahora|por el momento|por ahora no|por el momento no|es todo|eso es todo|necesito nada|muchas gracias))?|nada(?: mas| por ahora)?|"
+                      r"asi esta bien|ya esta bien|con eso basta|con eso esta bien|estamos bien|todo bien|gracias|muchas gracias|listo|ok|vale|perfecto|eso es todo|es todo)"
+                      r"(?:[ ,]+(?:gracias|muchas gracias|nova|por ahora|por el momento|eso es todo|es todo|por favor))*$")
+
+
+def is_followup_decline(text):
+    """La respuesta corta a «¿algo más?»: «no», «no gracias», «nada más», «así está bien»… Solo se mira justo después de que Nova lo preguntó."""
+    n = norm(text)
+    return bool(n) and len(n.split()) <= 6 and bool(_DECLINE.match(n))
+
+
+_ASKS_MORE = re.compile(r"(?:algo mas|otra cosa|necesitas algo|te ayudo con algo|puedo ayudarte con algo)")
+
+
+def asks_for_more(reply):
+    """¿La última frase de Nova ofrece más ayuda («¿Algo más?», «¿Necesitas algo más?»)?"""
+    parts = [p for p in re.split(r"(?<=[.!?¡¿])\s+|\n+", (reply or "").strip()) if norm(p)]
+    last = norm(parts[-1]) if parts else ""
+    return bool(last) and len(last.split()) <= 12 and bool(_ASKS_MORE.search(last))
+
+
 def reply_says_goodbye(reply):
     """¿La última frase de la respuesta de Nova es una despedida («Hasta luego, que tengas un buen día»)?"""
     parts = [p for p in re.split(r"(?<=[.!?¡¿])\s+|\n+", (reply or "").strip()) if norm(p)]

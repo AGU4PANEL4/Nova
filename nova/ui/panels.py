@@ -324,6 +324,7 @@ class ControlPanel(QWidget):
         tiles = (("captura", "camera", "Captura", "blue", ("act", "screenshot", {})), ("region", "region", "Región", "mauve", ("act", "screenshot", {"region": True})),
                  ("bloquear", "lock", "Bloquear", "red", ("act", "system_power", {"action": "lock"})), ("estado", "chart", "Estado", "green", ("act", "system_status", {})),
                  ("web", "globe", "Web", "teal", ("act", "open_app", {"name": "navegador"})), ("terminal", "terminal", "Terminal", "peach", ("act", "open_app", {"name": "terminal"})),
+                 ("convertir", "convert", "Convertir", "peach", ("dialog", "convertir")),
                  ("archivos", "folder", "Archivos", "yellow", ("act", "open_app", {"name": "archivos"})),
                  ("musica", "music", players.tile_label(), "pink", ("act", "open_app", {"name": "reproductor"})),
                  ("mirar", "search", "Mirar área", "teal", ("ask", "¿Qué hay en esta zona de la pantalla?", "visual")),
@@ -337,7 +338,9 @@ class ControlPanel(QWidget):
         self.tiles, self.grid = self.atajos.tiles, grid
         for tid, icon, label, accent, call in tiles:
             t = Tile(icon, label, accent)
-            if call[0] == "ask":
+            if call[0] == "dialog":
+                t.clicked.connect(self.open_convert)
+            elif call[0] == "ask":
                 t.clicked.connect(lambda _=False, q=call[1], m=call[2]: (self.toast.emit("👁 Elige el área con el ratón (Esc cancela)"), self.ask.emit(q, m)))
             else:
                 t.clicked.connect(lambda _=False, c=call: run_async(*c))
@@ -559,6 +562,18 @@ class ControlPanel(QWidget):
         self.relayout()
 
     # ---- arrastrar: lo que se suelta sobre el panel va delante o detrás de la tarjeta más cercana
+    def open_convert(self):
+        """Ventana para convertir archivos (todo en local; la contraseña se escribe solo ahí)."""
+        win = self.window()
+        if hasattr(win, "open_converter"):
+            return win.open_converter()
+        from nova.ui.convert_dialog import ConvertDialog
+        if getattr(self, "_conv", None) is None:
+            self._conv = ConvertDialog(self.window())
+        self._conv.show()
+        self._conv.raise_()
+        self._conv.activateWindow()
+
     def _setup_drops(self):
         inner = self.area.widget()
         inner.setAcceptDrops(True)  # las tarjetas no aceptan: el arrastre llega al contenedor, que decide
@@ -1102,7 +1117,7 @@ class WatchPanel(QWidget):
 
 # ───────────────────────────── notas y recordatorios ─────────────────────────────
 class NotesPanel(QWidget):
-    """«Notas»: recordatorios (únicos y recurrentes) y listas. Toca una nota para tacharla; ✕ para borrar."""
+    """«Notas»: notas y listas. Toca una nota para tacharla; ✕ para borrar. Los recordatorios tienen su propia pestaña."""
     toast = Signal(str)
     count = Signal(int)
 
@@ -1111,13 +1126,13 @@ class NotesPanel(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 2, 0, 0)
         v.setSpacing(9)
-        v.addWidget(PageHeader("folder", "Notas", "Notas, listas y recordatorios", "peach"))
+        v.addWidget(PageHeader("folder", "Notas", "Notas y listas", "peach"))
         self.input = GlassInput("Añadir nota (a «notas»)…")
         self.input.submitted.connect(self.add)
         v.addWidget(self.input)
         self.area, self.box = _scroll()
         v.addWidget(self.area, 1)
-        v.addWidget(_label("Por voz: «anota que…», «añade leche a la lista de compras», «recuérdame todos los lunes a las 9 …».", DIM, True))
+        v.addWidget(_label("Por voz: «anota que…», «añade leche a la lista de compras».", DIM, True))
         self.items, self._sig = [], None
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -1146,14 +1161,10 @@ class NotesPanel(QWidget):
         notes.remove_id(nid)
         self.refresh(force=True)
 
-    def _cancel_rem(self, rid):
-        notes.cancel_id(rid)
-        self.refresh(force=True)
-
     def refresh(self, force=False):
-        rems, its = notes.active_reminders(), notes.items(include_done=True)
-        self.count.emit(len(rems) + len([i for i in its if not i["done"]]))
-        sig = (tuple((r["id"], r["next_fire"]) for r in rems), tuple((i["id"], i["done"]) for i in its))
+        its = notes.items(include_done=True)
+        self.count.emit(len([i for i in its if not i["done"]]))
+        sig = tuple((i["id"], i["done"]) for i in its)
         if sig == self._sig and not force:
             return
         self._sig = sig
@@ -1164,23 +1175,8 @@ class NotesPanel(QWidget):
             w.deleteLater()
         self.items = []
         rows = []
-        if not rems and not its:
-            rows.append(EmptyState("folder", "Aquí aparecerán tus notas", "Notas, listas y recordatorios. Prueba: «anota que debo llamar al banco».", "peach"))
-        if rems:
-            rows.append(_label("Recordatorios", "color:#a6adc8;font-size:9pt;font-weight:600;"))
-        for i, r in enumerate(rems):
-            card = GlassCard(14, tint="peach")
-            h = QHBoxLayout(card)
-            h.setContentsMargins(14, 8, 8, 8)
-            col = QVBoxLayout()
-            col.setSpacing(0)
-            col.addWidget(_label("⏰ " + r["text"], "color:#cdd6f4;font-size:10.5pt;font-weight:600;", True))
-            col.addWidget(_label(notes.describe(r), DIM))
-            x = IconButton("close", 28, tip="Cancelar")
-            x.clicked.connect(lambda _=False, i=r["id"]: self._cancel_rem(i))
-            h.addLayout(col, 1)
-            h.addWidget(x, 0, Qt.AlignTop)
-            rows.append(card)
+        if not its:
+            rows.append(EmptyState("folder", "Aquí aparecerán tus notas", "Notas y listas. Prueba: «anota que debo llamar al banco».", "peach"))
         by = {}
         for it in its:
             by.setdefault(it.get("label") or it["list"], []).append(it)

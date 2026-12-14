@@ -169,6 +169,18 @@ def audio(d, mic=True, say=False):
             d.row(FAIL, "Prueba de voz", str(e)[:100])
 
 
+def convertidor(d):
+    d.section("Convertidor de archivos")
+    from nova.system import convert
+    cap = convert.capabilities()
+    d.row(OK if cap["libreoffice"] else INFO, "LibreOffice", "instalado: Word, Excel y PowerPoint ↔ PDF" if cap["libreoffice"] else "no instalado (opcional: sin él solo se convierten imágenes y PDF)",
+          "sudo pacman -S libreoffice-fresh")
+    d.row(OK if cap["poppler"] else WARN, "poppler (pdftoppm)", "instalado: PDF → imágenes y texto" if cap["poppler"] else "falta: sin él no se pasa un PDF a imágenes ni a texto", "sudo pacman -S poppler")
+    for key, name, why in (("pillow", "Pillow", "imágenes"), ("pypdf", "pypdf", "contraseñas de PDF"), ("msoffcrypto", "msoffcrypto-tool", "contraseñas de Word/Excel/PowerPoint"),
+                           ("docx", "python-docx", "PDF → Word"), ("pptx", "python-pptx", "PDF → PowerPoint")):
+        d.row(OK if cap[key] else WARN, name, f"instalado ({why})" if cap[key] else f"falta ({why})", "./install.sh")
+
+
 def control(d):
     d.section("Control del PC")
     for cmd, pkg, why, required in CLI:
@@ -476,7 +488,7 @@ def celular(d, test=False):
 def run(mic=True, say=False, see=False, phone=False):
     d = Doc()
     print(f"🩺 Diagnóstico de {config.NAME}")
-    for fn, kw in ((entorno, {}), (paquetes, {}), (claves, {}), (audio, {"mic": mic, "say": say}), (control, {}), (rutinas, {}), (vigilancias, {}), (pantalla, {"see": see}), (diario, {}), (ajustes, {}), (ventana, {}), (icono, {}), (celular, {"test": phone}), (servicios, {})):
+    for fn, kw in ((entorno, {}), (paquetes, {}), (claves, {}), (audio, {"mic": mic, "say": say}), (control, {}), (convertidor, {}), (rutinas, {}), (vigilancias, {}), (pantalla, {"see": see}), (diario, {}), (ajustes, {}), (ventana, {}), (icono, {}), (celular, {"test": phone}), (servicios, {})):
         try:
             fn(d, **kw)
         except Exception as e:

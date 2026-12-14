@@ -1,5 +1,6 @@
 """Motor del asistente: escucha continua, turnos, interrupciones (barge-in), confirmaciones y estados para la UI."""
 import difflib
+from datetime import date, datetime
 import os
 import queue
 import random
@@ -7,12 +8,13 @@ import re
 import shutil
 import subprocess
 import threading
-from datetime import date
 import time
 import unicodedata
 from pathlib import Path
 
 from nova.core import config
+from nova.voice import chime
+from nova.voice import wakeword
 from nova.voice import dictation
 from nova.voice import ducking
 from nova.ai import intents
@@ -23,9 +25,11 @@ from nova.features import agenda
 from nova.features import focus
 from nova.system import sysmon
 from nova.features import triggers
+from nova.core import latency
 from nova.core import usage
 from nova.notify import ntfylocal
 from nova.notify import phone
+from nova.features import reminders
 from nova.features import routines
 from nova.ai import tools
 from nova.ui import uiprefs
@@ -50,13 +54,9 @@ def norm(s):
 
 
 def strip_wake(text):
-    """(encontrado, resto_del_texto_tras_la_palabra_de_activación)"""
-    n = norm(text)
-    for w in config.WAKE_WORDS:
-        m = re.search(rf"\b{re.escape(norm(w))}\b", n)
-        if m:
-            return True, text[m.end():].strip(" ,.:;¡!¿?")
-    return False, text
+    """(encontrado, orden_sin_el_nombre). El nombre cuenta al empezar o terminar la frase (ver voice/wakeword.py)."""
+    found, rest, _how = wakeword.find(text, config.WAKE_WORDS, config.WAKE_POSITION, config.WAKE_FUZZY, config.WAKE_FUZZY_MIN)
+    return found, rest
 
 
 _DONE = r"(?:termines\b|acabes\b|est[eé]s\s+list[oa]|tengas\s+list[oa]|hayas\s+(?:terminado|acabado))"  # solo 2ª persona: «cuando termine la descarga» es una vigilancia
@@ -112,6 +112,8 @@ class Engine:
         self.ducker = ducking.Ducker(idle=lambda: not self.busy()) if config.DUCK_MUSIC else None
         self._phone_check = 0.0
         self.closing = False  # una despedida está en curso: al acabar no se deja abierta la ventana de conversación
+        self._awaiting_more = 0.0  # cuándo preguntó «¿algo más?»: un «no, gracias» justo después cierra la conversación
+        self._stt = None  # (cuándo, segundos que tardó en transcribir lo último que dijiste): para medir la latencia
         if speaker is not None:
             speaker.on_level = self.ui.level
             speaker.on_state = lambda s: (self._duck(), self.set_state("speaking")) if not self.muted else None
@@ -181,6 +183,10 @@ class Engine:
     def _local_job(self, text):
         """Órdenes que se resuelven sin el modelo principal (0 tokens): rutinas, mirar la pantalla, resumen, clima, música, notas."""
         self._why = ""
+        awaiting, self._awaiting_more = self._awaiting_more, 0.0
+        if awaiting and time.time() - awaiting < config.CONVERSATION_WINDOW + 5 and intents.is_followup_decline(text):
+            self._why = "despedida (cierra la conversación)"  # contestó «no, gracias» a «¿algo más?»
+            return self._farewell
         if intents.is_farewell(text):  # «eso es todo»: cierra la conversación hasta que digas «Nova»
             self._why = "despedida (cierra la conversación)"
             return self._farewell
@@ -289,8 +295,50 @@ class Engine:
                     self.conv_until = self.dictate_until if self.dictating else time.time() + config.CONVERSATION_WINDOW
                 self._rest_state()
 
+    FOLLOWUPS = ("¿Algo más?", "¿Necesitas algo más?", "Dime si necesitas algo más.", "Aquí sigo por si hace falta algo más.", "¿Te ayudo con algo más?")
+
+    def _after_action(self, spoken, say, had_output=True):
+        """Tras una acción hecha, deja claro que terminó y que sigue atenta (FOLLOWUP_MODE: «voice» la frase, «sound» un ding, «off» nada).
+        Si no dijo nada, dice «Listo.». No lo añade si ya preguntó algo, si se despidió o si dictas. Marca que espera respuesta: «no, gracias» cierra."""
+        mode = config.FOLLOWUP_MODE
+        if mode == "off" or self.dictating or self.closing or not had_output or not (self.speak and self.speaker):
+            return
+        if not spoken:
+            say("Listo.")
+        last = " ".join(spoken[-2:]).strip()
+        if intents.reply_says_goodbye(last):
+            return
+        if intents.asks_for_more(last) or last.endswith("?"):
+            self._awaiting_more = time.time()  # ya preguntó ella (o el modelo): solo se queda esperando la respuesta
+            return
+        self._awaiting_more = time.time()
+        if mode == "sound":
+            chime.play()
+        else:
+            self._fu_i = (getattr(self, "_fu_i", -1) + 1) % len(self.FOLLOWUPS)
+            say(self.FOLLOWUPS[self._fu_i])
+
+    def _record_latency(self, kind, t_start, marks, tools=0):
+        """Guarda cuánto tardó cada etapa de este turno (solo tiempos, nunca lo que dijiste): se ve con --latency y en --report."""
+        try:
+            stt = self._stt[1] if self._stt and 0 <= t_start - self._stt[0] < 30 else None
+            self._stt = None
+            first = getattr(self.speaker, "t_first_play", None) if self.speaker else None
+            latency.record(kind, stt=stt, token=(marks["token"] - t_start) if "token" in marks else None,
+                           sentence=(marks["sentence"] - t_start) if "sentence" in marks else None,
+                           audio=(first - t_start) if first and first >= t_start else None,
+                           total=time.time() - t_start, tools=tools or None)
+        except Exception as e:  # noqa: BLE001 - medir nunca debe romper un turno
+            print(f"[latencia] {type(e).__name__}: {e}")
+
+    def _mark_awaiting(self, spoken):
+        """Si el modelo mismo terminó ofreciendo más ayuda («¿Algo más?»), un «no, gracias» también cierra la conversación."""
+        if spoken and intents.asks_for_more(" ".join(spoken[-2:])):
+            self._awaiting_more = time.time()
+
     def local_turn(self, text, job, token, spoken):
         """Turno síncrono sin LLM: job(token, say) → texto para el chat. Sirve a rutinas y a preguntas simples."""
+        t_start = time.time()
         if self.speaker:
             self.speaker.reset_marks()
         self.set_state("thinking")
@@ -300,17 +348,23 @@ class Engine:
                 spoken.append(s)
                 self.speaker.say(s)
 
+        failed = False
         try:
             reply = job(token, say) or ""
         except Exception as e:
             print(f"\n[rutina] {e}")
             reply = f"Error: {e}"
+            failed = True
             self.ui.emotion("sad")
             say("Tuve un problema con eso.")
+        if not token.is_set() and not failed and getattr(self, "_why", "") != "despedida (cierra la conversación)":
+            self._after_action(spoken, say, bool(reply))
         print(f"{config.NAME}> {reply}")
         self.ui.token(reply)
         if self.speak and self.speaker:
             self.speaker.wait()
+        if not token.is_set():
+            self._record_latency("local", t_start, {})
         self.ui.reply_done()
         try:
             self.assistant.note_exchange(text, reply)
@@ -472,6 +526,7 @@ class Engine:
         try:
             self.turn(text, token, spoken)
         finally:
+            self._mark_awaiting(spoken)
             self.quiet_until = time.time() + 0.35  # deja morir el eco antes de volver a escuchar con normalidad
             if not token.is_set():
                 if self._ended_with_goodbye(text, spoken):  # se despidió (o te despediste): no se reabre la ventana, solo vuelve a oír tras «Nova»
@@ -494,7 +549,7 @@ class Engine:
         spoken = spoken if spoken is not None else []
         buf, marks, t_start = SentenceBuffer(), {}, time.time()
         explicit, self._notify_next = self._notify_next, False
-        out, finished = [], False
+        out, finished, acted = [], False, []
         if self.speaker:
             self.speaker.reset_marks()
         self.set_state("thinking")
@@ -522,6 +577,8 @@ class Engine:
 
         def on_result(name, res):  # la cara reacciona al resultado de cada acción
             self.ui.tool_done(name, not res.startswith(BAD_RESULT))
+            if not res.startswith(BAD_RESULT) and name in tools.DIRECT:
+                acted.append(name)  # hizo algo de verdad (no solo buscar o consultar)
             if res.startswith(BAD_RESULT):
                 self.ui.emotion("sad")
             elif name in tools.DIRECT or name in ("remember", "forget"):
@@ -553,6 +610,8 @@ class Engine:
         if not token.is_set():
             for s in buf.flush():
                 say(s)
+            if finished and acted:
+                self._after_action(spoken, say)
         if self.speak and self.speaker:
             self.speaker.wait()
         print()
@@ -561,6 +620,7 @@ class Engine:
             print("  (interrumpido)")
         elif finished:
             self._notify_done(text, "".join(out), time.time() - t_start, explicit)
+            self._record_latency("modelo", t_start, marks, tools=len(acted))
         if self.debug:
             fmt = lambda k: f"{marks[k] - t_start:.2f}s" if k in marks else "-"
             snd = f"{self.speaker.t_first_play - t_start:.2f}s" if self.speaker and self.speaker.t_first_play else "-"
@@ -608,7 +668,7 @@ class Engine:
             print(f"[timers] {e}")
             return
         for m in missed:
-            self.ui.notice(f"⏰ Se te pasó «{m['message']}» (hace {tools._fmt(m['late'])})")
+            self.ui.notice(f"⏰ Se te pasó {'el recordatorio ' if m.get('kind') == 'reminder' else ''}«{m['message']}» (hace {tools._fmt(m['late'])})")
         if missed:
             print("⏰ Temporizadores que se pasaron mientras no estaba:", [m["message"] for m in missed])
             if self.speak and self.speaker:
@@ -764,7 +824,10 @@ class Engine:
         self.ui.notice("⏰ " + text)
         self.ui.toast("⏰ " + text[:110])
         self.ui.emotion("ring")
-        self._notify("⏰ Recordatorio", rem["text"])
+        reminders.remember_fired(rem["text"])  # «pospón eso diez minutos» sabrá de cuál hablas
+        proc = reminders.notify_with_snooze("⏰ Recordatorio", rem["text"])  # con botón «Posponer»
+        if proc is not None:
+            threading.Thread(target=self._wait_snooze, args=(proc, rem["text"]), daemon=True).start()
         phone.notify("reminder", "⏰ Recordatorio" + (" (se pasó)" if missed else ""), rem["text"], priority=4, tags=["alarm_clock"])
         try:
             self.assistant.note_exchange("(recordatorio automático)", f"Sonó el recordatorio «{rem['text']}».")
@@ -772,6 +835,23 @@ class Engine:
             pass
         if self.speak and self.speaker:
             self.pending_voice.append(text)
+
+    def create_reminder_from_card(self, phrase):
+        """La tarjeta «¿A qué hora?» completó lo que faltaba: crea el recordatorio y deja constancia en la conversación para que el modelo sepa que ya está."""
+        from nova.features import when
+        made = reminders.add_from_text(phrase)  # lanza ValueError con lo que hay que corregir
+        try:
+            self.assistant.note_exchange("(tarjeta de recordatorio)", f"El usuario completó en pantalla el recordatorio «{made['text']}»: "
+                                         f"{when.when_text(made['when'])}. Ya está creado; no lo vuelvas a crear.")
+        except Exception:
+            pass
+        self._awaiting_more = 0.0
+        return made
+
+    def _wait_snooze(self, proc, text):
+        new = reminders.snooze_if_clicked(proc, text, "reminder")
+        if new:
+            self.ui.toast(f"⏰ Pospuesto: {text[:60]} · suena a las {datetime.fromtimestamp(new):%H:%M}")
 
     # ---------- dictado (solo por voz) ----------
     def _farewell(self, token, say):
@@ -841,6 +921,7 @@ class Engine:
     # ---------- bucle de voz ----------
     def voice_loop(self):
         tools.confirm_hook = self.confirm
+        tools.need_info_hook = self.ui.need_info
         if self.ducker and ducking.recover():
             print("Música: devolví el volumen que quedó bajo en la sesión anterior.")
         self.set_state("loading")
@@ -946,6 +1027,11 @@ class Engine:
             self.cancel_turn()
             self._say_dime()
 
+    def _wake_note(self, msg):
+        """Por qué se ignoró una frase (solo se imprime con --debug): para ajustar WAKE_POSITION / WAKE_FUZZY_MIN con datos."""
+        if self.debug:
+            print(f"  {msg}")
+
     def _say_dime(self):
         self._duck()
         self.speaker.say("Dime.")
@@ -990,10 +1076,20 @@ class Engine:
             self._rest_state()
             return
         found, rest = strip_wake(text)
-        if woke and not found:  # el detector oyó el nombre aunque Whisper lo escribiera distinto: es una orden para el asistente
-            found, rest = True, text
+        if woke and not found:  # el detector oyó el nombre aunque Whisper lo escribiera distinto: es una orden para el asistente… si estaba seguro
+            if getattr(self.listener, "last_wake_conf", 1.0) >= config.WAKE_MIN_CONF:
+                found, rest = True, text
+            elif not in_conv:
+                self._wake_note(f"🔕 ignorado «{text[:50]}»: el detector dudó ({getattr(self.listener, 'last_wake_conf', 0):.2f}) y Whisper no oyó el nombre")
+                self._rest_state()
+                return
         if not found and not in_conv:
+            self._wake_note(f"🔕 ignorado «{text[:50]}»: no empieza ni termina con «{config.WAKE_WORDS[0]}»")
             self._rest_state()  # ruido o conversación ajena
+            return
+        if found and not in_conv and not rest and len(audio) / 16000 > 3.0:
+            self._wake_note(f"🔕 ignorado «{text[:50]}»: solo el nombre, pero en {len(audio) / 16000:.0f} s de audio (parece ruido transcrito)")
+            self._rest_state()  # un «Nova» suelto dura menos de 3 s: si el clip es largo es ruido que Whisper «leyó» como el nombre
             return
         if found and not in_conv and self.listener.groq:
             better = self.listener.transcribe(audio, accurate=True)  # nombre oído → re-transcribir con más precisión
@@ -1003,6 +1099,7 @@ class Engine:
         self._duck()  # es para Nova: la música baja mientras la atiende
         cmd = rest if found else text
         print(f"\n🎤 {text}")
+        self._stt = (time.time(), time.time() - t_stt)  # cuánto tardó en oír y transcribir (para --latency)
         if self.debug:
             print(f"⏱  voz→texto: {time.time() - t_stt:.2f}s (audio de {len(audio) / 16000:.1f}s)"
                   f"{' · interrupción' if barge else ''}")
@@ -1026,6 +1123,7 @@ class Engine:
     def text_loop(self):
         self.mode = "text"
         tools.confirm_hook = self.confirm
+        tools.need_info_hook = self.ui.need_info
         self._restore_timers()
         print(f"Chat con {config.NAME} (escribe 'salir' para terminar)")
         while True:

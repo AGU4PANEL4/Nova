@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pruebas de: bajar la música al hablar, portapapeles, rutinas por voz y rutina de arranque (sin equipo real):  python -m tests.test_extras"""
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -297,11 +298,14 @@ class Clipboard(Isolated):
         super().setUp()
         self.cb = FakeClipboard()
         clip._run = self.cb
+        self._copy = clip._copy
+        clip._copy = lambda data, timeout=5: self.cb.written.append(data)
         self._w = clip.shutil.which
         clip.shutil.which = lambda p: "/usr/bin/" + p
 
     def tearDown(self):
         clip.shutil.which = self._w
+        clip._copy = self._copy
         super().tearDown()
 
     def test_read_cleans_and_limits(self):
@@ -556,6 +560,41 @@ class StartupRoutine(Isolated):
         time.sleep(0.15)
         self.assertEqual(self.ran, [])
         self.assertIsNone(uiprefs.get("last_startup"))                        # no se marca el día si no se pudo ejecutar
+
+
+class WlCopyEnSegundoPlano(unittest.TestCase):
+    """wl-copy real se queda en segundo plano (para ser el dueño de lo copiado) y ese proceso hereda las tuberías: si Nova las esperaba, la traducción
+    y cualquier «cópialo» fallaban con «Command '['wl-copy']' timed out» aunque el texto ya estuviera copiado."""
+
+    def fake(self, script):
+        import stat
+        import tempfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        p = os.path.join(d, "wl-copy")
+        with open(p, "w") as f:
+            f.write("#!/bin/bash\n" + script)
+        os.chmod(p, os.stat(p).st_mode | stat.S_IEXEC)
+        old = os.environ["PATH"]
+        os.environ["PATH"] = d + os.pathsep + old
+        self.addCleanup(os.environ.__setitem__, "PATH", old)
+        return d
+
+    @unittest.skipUnless(os.path.exists("/bin/bash") or os.path.exists("/usr/bin/bash"), "falta bash")
+    def test_no_espera_al_proceso_que_se_queda_en_segundo_plano(self):
+        import time
+        d = self.fake('cat > "$(dirname "$0")/copiado.txt"\n( sleep 6 ) &\nexit 0\n')
+        t0 = time.time()
+        self.assertEqual(clip.write("hola ñ"), 6)
+        self.assertLess(time.time() - t0, 2.5)  # antes tardaba los 3 s del tiempo máximo y fallaba
+        self.assertEqual(open(os.path.join(d, "copiado.txt"), encoding="utf-8").read(), "hola ñ")
+
+    @unittest.skipUnless(os.path.exists("/bin/bash") or os.path.exists("/usr/bin/bash"), "falta bash")
+    def test_un_fallo_de_wl_copy_se_cuenta_con_su_mensaje(self):
+        self.fake('echo "Failed to connect to a Wayland server" >&2\nexit 1\n')
+        with self.assertRaises(clip.ClipError) as cm:
+            clip.write("hola")
+        self.assertIn("Wayland", str(cm.exception))
 
 
 if __name__ == "__main__":

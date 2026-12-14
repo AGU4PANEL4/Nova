@@ -8,6 +8,7 @@ import wave
 import numpy as np
 
 from nova.core import config
+from nova.voice import wakeword
 
 SR = 16000
 BLOCK = 512
@@ -54,6 +55,7 @@ class Listener:
         self.threshold = config.VAD_MIN
         self.spotter = None   # detector del nombre (wake.Spotter); None = se busca el nombre con Whisper
         self.last_wake = 0.0  # cuándo oyó el detector la palabra de activación por última vez
+        self.last_wake_conf = 1.0  # con qué seguridad (0-1) la oyó en la última frase: si dudó, Whisper tiene que confirmarla escrita
         self.on_wake = None   # se llama en cuanto el detector oye el nombre (el motor baja la música)
 
     # ---------- audio continuo ----------
@@ -169,6 +171,7 @@ class Listener:
         if self.spotter:
             self.spotter.finish()
             self.last_wake = self.spotter.last_wake
+            self.last_wake_conf = getattr(self.spotter, "last_conf", 1.0)
         audio = np.concatenate(frames)
         return audio if len(audio) > SR * 0.4 else None
 
@@ -177,7 +180,13 @@ class Listener:
         segments, _ = self.model.transcribe(
             audio, language="es", beam_size=1, vad_filter=True,
             condition_on_previous_text=False, initial_prompt=PROMPT)
-        return " ".join(s.text.strip() for s in segments).strip()
+        keep = []
+        for s in segments:  # los mismos criterios que usa Whisper para saber que un trozo es «silencio transcrito»
+            silent = getattr(s, "no_speech_prob", 0.0) > config.STT_NO_SPEECH_MAX and getattr(s, "avg_logprob", 0.0) < -1.0
+            if silent or getattr(s, "compression_ratio", 1.0) > 2.4:
+                continue
+            keep.append(s.text.strip())
+        return " ".join(keep).strip()
 
     def _groq(self, audio):
         pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16)
@@ -203,5 +212,7 @@ class Listener:
         if text is None:
             text = self._local(audio)
         if len(text) < 80 and any(j in text.lower() for j in JUNK):
+            return ""
+        if wakeword.is_prompt_echo(text, PROMPT):  # con ruido, Whisper «oye» la instrucción que le damos (que lleva el nombre): no la dijiste tú
             return ""
         return text

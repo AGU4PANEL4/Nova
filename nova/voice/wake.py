@@ -23,14 +23,19 @@ class Spotter:
         self.words = {_norm(w) for w in words if _norm(w)}
         self.rec = recognizer
         self.last_wake, self.hits = 0.0, 0
+        self.last_conf = 1.0  # seguridad (0-1) del último reconocimiento FINAL del nombre en esta frase; 0 si solo hubo un parcial dudoso
         self._partial_hit = False
 
     def _check(self, raw):
         try:
-            text = json.loads(raw).get("text", "")
+            d = json.loads(raw)
+            text = d.get("text", "")
         except ValueError:
             return False
         if any(_norm(t) in self.words for t in text.split()):
+            hits = [w for w in (d.get("result") or []) if isinstance(w, dict) and _norm(str(w.get("word", ""))) in self.words]
+            conf = max((float(w.get("conf", 1.0)) for w in hits), default=1.0)  # sin palabras con «conf» (reconocedor falso): se da por segura
+            self.last_conf = max(self.last_conf, conf)
             self.last_wake, self.hits = time.time(), self.hits + 1
             return True
         return False
@@ -61,6 +66,7 @@ class Spotter:
     def reset(self):
         self.rec.FinalResult()
         self._partial_hit = False
+        self.last_conf = 0.0  # frase nueva: hasta que el reconocimiento final confirme el nombre, no hay seguridad
 
 
 _model = None
@@ -95,6 +101,8 @@ def make(words=None):
             _model = vosk.Model(str(model_path()))
         words = [w for w in (words or config.WAKE_WORDS)]
         rec = vosk.KaldiRecognizer(_model, SR, json.dumps(words + ["[unk]"], ensure_ascii=False))
+        if hasattr(rec, "SetWords"):
+            rec.SetWords(True)  # para saber con qué seguridad oyó el nombre
         return Spotter(words, rec), ""
     except Exception as e:
         return None, f"no pude cargar el detector: {type(e).__name__}: {e}"

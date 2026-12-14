@@ -90,7 +90,7 @@ class FactoryLayout(Base):
         self.assertEqual(p.sizes(), {"volumen": "half", "brillo": "half"})
         self.assertEqual(len(p._rows), 1)                                               # volumen y brillo, lado a lado
         self.assertEqual(p.sections["volumen"].geometry().y(), p.sections["brillo"].geometry().y())
-        self.assertEqual(len(p.tile_order), 13)
+        self.assertEqual(len(p.tile_order), 14)
         self.assertTrue(all(t.isVisible() for t in p.tiles.values()))
         self.assertEqual(p.current_preset(), "compacta")
 
@@ -117,7 +117,7 @@ class FactoryLayout(Base):
         p = self.panel()
         self.assertEqual(p.section_order, ["atajos", "reproductor", "volumen", "brillo", "rutinas"])   # sin duplicados ni inventos; lo que falta, al final
         self.assertEqual(p.tile_order[0], "web")
-        self.assertEqual(len(set(p.tile_order)), 13)
+        self.assertEqual(len(set(p.tile_order)), 14)
 
 
 class Api(Base):
@@ -143,7 +143,7 @@ class Api(Base):
         p.move_to("tile", "captura", -5)
         self.assertEqual(p.tile_order[0], "captura")
         p.move_to("tile", "no-existe", 0)                                               # un id que no existe no rompe nada
-        self.assertEqual(len(p.tile_order), 13)
+        self.assertEqual(len(p.tile_order), 14)
 
     def test_hiding_removes_things_and_reflows_without_gaps(self):
         p = self.panel()
@@ -151,7 +151,7 @@ class Api(Base):
             p.set_shown("tile", tid, False)
         self.assertFalse(p.tiles["captura"].isVisible())
         self.assertIs(p.grid.itemAtPosition(0, 0).widget(), p.tiles["estado"])
-        self.assertEqual(p.grid.count(), 10)
+        self.assertEqual(p.grid.count(), 11)
         p.set_shown("section", "brillo", False)
         self.assertFalse(p.sections["brillo"].isVisible())
         self.assertEqual(p._rows, [])                                                   # sin su pareja, volumen ya no comparte fila
@@ -269,7 +269,7 @@ class EditMode(Base):
     def test_there_is_a_cover_for_every_section_shortcut_and_routine(self):
         p = self.panel()
         kinds = [k for k, _ in p.covers]
-        self.assertEqual((kinds.count("section"), kinds.count("tile"), kinds.count("routine")), (5, 13, 4))
+        self.assertEqual((kinds.count("section"), kinds.count("tile"), kinds.count("routine")), (5, 14, 4))
         self.items = [R("estudio"), R("nueva")]
         p._routine_sig = None
         p._refresh_routines()
@@ -302,7 +302,7 @@ class EditMode(Base):
         self.app.processEvents()
         self.assertFalse(p.is_shown("tile", "web"))
         self.assertTrue(p.tiles["web"].isVisibleTo(p.area.widget()))                      # sigue a la vista, atenuada
-        self.assertEqual(p.grid.count(), 13)
+        self.assertEqual(p.grid.count(), 14)
         self.assertFalse(cover.shown_state)
         self.assertEqual(cover.b_hide.icon_name, "eye")
         self.click(cover)                                                               # un toque en cualquier parte la vuelve a mostrar
