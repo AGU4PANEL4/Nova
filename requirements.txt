@@ -12,3 +12,8 @@ tomli; python_version < "3.11"
 pillow
 vosk
 qrcode
+pypdf>=4
+cryptography
+msoffcrypto-tool
+python-docx
+python-pptx

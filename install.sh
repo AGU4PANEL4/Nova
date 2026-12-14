@@ -18,10 +18,43 @@ banner() {  # el logo de Nova en la terminal (con colores solo si es una termina
 banner
 
 echo "==> Paquetes del sistema"
-sudo pacman -S --needed --noconfirm portaudio libnotify brightnessctl playerctl grim slurp \
-    wl-clipboard espeak-ng libpulse pipewire uv ddcutil noto-fonts-emoji \
-    tesseract tesseract-data-spa tesseract-data-eng \
-    wtype mpv yt-dlp
+# Solo se instala lo que FALTA (pacman -T): lo que ya tienes no se toca. Así, si tus repositorios van por detrás de lo que tienes instalado
+# (pasa con espejos desincronizados), pacman no intenta bajar de versión pipewire u otros paquetes y romper el sonido.
+PAQUETES="portaudio libnotify brightnessctl playerctl grim slurp wl-clipboard espeak-ng libpulse pipewire uv ddcutil noto-fonts-emoji
+    tesseract tesseract-data-spa tesseract-data-eng wtype mpv yt-dlp poppler"
+FALTAN=$(pacman -T $PAQUETES || true)
+if [ -n "$FALTAN" ]; then
+  echo "   Falta instalar: $(echo $FALTAN)"
+  if ! sudo pacman -S --needed --noconfirm $FALTAN; then
+    echo
+    echo "!! pacman no pudo instalar esos paquetes. Casi siempre es que los repositorios (espejos) de tu sistema van por detrás o desincronizados."
+    echo "   Lo habitual es arreglarlo refrescando los espejos y actualizando el sistema."
+    if [ ! -t 0 ]; then
+      echo "   Hazlo tú:  sudo pacman -Syu   (en CachyOS antes:  sudo cachyos-rate-mirrors)   y vuelve a ejecutar ./install.sh"
+      exit 1
+    fi
+    read -r -p "¿Lo hago ahora? Actualiza los espejos y TODO el sistema (como un sudo pacman -Syu) y reintenta [S/n] " ok
+    case "$ok" in n|N|no|NO) echo "   Vale. Cuando quieras: sudo pacman -Syu y ./install.sh"; exit 1 ;; esac
+    if command -v cachyos-rate-mirrors >/dev/null 2>&1; then
+      sudo cachyos-rate-mirrors || echo "   (no se pudieron reordenar los espejos; sigo con los que hay)"
+    fi
+    sudo pacman -Syyu --noconfirm || { echo "!! No pude actualizar el sistema. Mira el error de arriba y vuelve a ejecutar ./install.sh"; exit 1; }
+    FALTAN=$(pacman -T $PAQUETES || true)
+    if [ -n "$FALTAN" ]; then
+      sudo pacman -S --needed --noconfirm $FALTAN || { echo "!! Sigue sin poder instalarse: $(echo $FALTAN). Copia el error y abre un Issue."; exit 1; }
+    fi
+  fi
+else
+  echo "   ✔ Todos los paquetes del sistema ya están instalados"
+fi
+
+echo "==> Convertidor de archivos (opcional): LibreOffice para Word/Excel/PowerPoint ↔ PDF"
+if command -v soffice >/dev/null 2>&1; then
+  echo "   ✔ LibreOffice ya está instalado"
+elif [ -t 0 ]; then
+  read -r -p "¿Instalar LibreOffice (~700 MB) para convertir documentos? Las imágenes y los PDF funcionan sin él. [s/N] " lo
+  case "$lo" in s|S|si|SI|sí) sudo pacman -S --needed --noconfirm libreoffice-fresh ;; *) echo "   (omitido: instálalo cuando quieras con sudo pacman -S libreoffice-fresh)" ;; esac
+fi
 
 echo "==> Entorno Python 3.12 (evita problemas de ruedas con Python muy nuevo)"
 uv venv --python 3.12 .venv
