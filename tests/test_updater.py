@@ -6,6 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
+import bootguard
 from nova.core import config, updater
 from nova.ui import uiprefs
 
@@ -33,6 +34,9 @@ class Repos(unittest.TestCase):
         self.old = uiprefs.PATH
         uiprefs.PATH = t / "ui.json"
         self.addCleanup(setattr, uiprefs, "PATH", self.old)
+        self.old_state = bootguard.STATE
+        bootguard.STATE = t / "update_state.json"  # nunca el estado real de tu Nova
+        self.addCleanup(setattr, bootguard, "STATE", self.old_state)
 
     def commit(self, repo, name, text, msg):
         (Path(repo) / name).write_text(text)

@@ -153,6 +153,7 @@ También puedes **escribir** en la ventana. La guía completa de lo que puede ha
 |---|---|
 | Quiero comprobar que todo está bien | `./run.sh --doctor` (no muestra tus claves) |
 | Quiero saber dónde se va el tiempo de una respuesta | `./run.sh --latency` (medianas por etapa; solo tiempos, nada de lo que dijiste) |
+| Quiero manejar Nova y pasar archivos desde el celular (misma Wi-Fi) | Ajustes → Celular, o `./run.sh --companion` para probar; ver [docs/CELULAR.md](docs/CELULAR.md) |
 | Quiero guardar mis notas, recordatorios y ajustes | `./run.sh --export` (o Ajustes → Ventana y opciones → Copia de seguridad); se restaura con `./run.sh --import copia.zip` |
 | Algo falla y quiero reportarlo | `./run.sh --report` guarda un archivo con todo lo necesario (sistema, Hyprland, música, voz y últimos eventos; claves tapadas) |
 | Repetir la configuración inicial | `./run.sh --setup` |

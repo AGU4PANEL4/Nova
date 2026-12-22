@@ -9,6 +9,8 @@ import threading
 import time
 from pathlib import Path
 
+from nova.core import private
+
 LOG = Path.home() / ".local/share/asistente/nova.log"
 MAX_BYTES = 400_000
 
@@ -39,7 +41,7 @@ class _Tee:
                 self._buf += s
                 while "\n" in self._buf:
                     line, self._buf = self._buf.split("\n", 1)
-                    if line.strip():
+                    if line.strip() and not private.active():  # modo privado: lo que oye y dices no va al registro
                         with open(LOG, "a", encoding="utf-8") as f:
                             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {self.tag}{redact(line)}\n")
         except Exception:

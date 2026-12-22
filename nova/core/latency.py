@@ -78,6 +78,43 @@ def stats(data):
     return out
 
 
+MIN_TURNS = 5  # con menos turnos no se aconseja nada: sería adivinar
+
+
+def suggestions(data, cfg=None):
+    """Qué ajustar según los tiempos reales (no según lo que «suele» pasar). Cada consejo dice el dato en el que se apoya."""
+    if cfg is None:
+        from nova.core import config as cfg
+    llm = [d for d in data if d.get("kind") == "modelo"]
+    if len(llm) < MIN_TURNS:
+        return [f"Aún hay pocos turnos con modelo ({len(llm)}): usa Nova unos días y vuelve a mirar (hacen falta al menos {MIN_TURNS})."]
+    st = stats(llm)["modelo"]
+    med = lambda k: st[k][0] if k in st else None
+    p90 = lambda k: st[k][1] if k in st else None
+    tips = []
+    stt = med("stt")
+    if stt is not None and stt >= 1.2:
+        if getattr(cfg, "STT_BACKEND", "local") == "local":
+            tips.append(f"Oír y transcribir tarda {stt:.1f} s (Whisper local «{cfg.WHISPER_MODEL}» en {cfg.WHISPER_DEVICE}). Prueba WHISPER_MODEL=tiny, o STT_BACKEND=groq para "
+                        f"transcribir en la nube (suele ser más rápido).")
+        else:
+            tips.append(f"Transcribir en la nube tarda {stt:.1f} s: suele ser la conexión. Prueba STT_BACKEND=local si tu PC es rápido.")
+        if getattr(cfg, "SILENCE_SECS", 0.7) >= 0.9:
+            tips.append(f"SILENCE_SECS={cfg.SILENCE_SECS:g}: Nova espera ese silencio antes de contestar. Con 0.7 responde antes (si te corta, súbelo un poco).")
+    tok = med("token")
+    if tok is not None and tok >= 2.0:
+        tips.append(f"El modelo tarda {tok:.1f} s en empezar a contestar. Prueba otro proveedor como principal (en Ajustes): elige el más rápido que tengas.")
+    if tok is not None and p90("token") is not None and p90("token") > max(3.0, 2.5 * tok):
+        tips.append(f"De vez en cuando el modelo tarda mucho (p90 {p90('token'):.1f} s frente a {tok:.1f} s normal): suele ser el cupo del proveedor o la red en ese momento.")
+    sent, aud = med("sentence"), med("audio")
+    if sent is not None and aud is not None and aud - sent >= 0.8:
+        tips.append(f"Desde que la frase está lista hasta que suena pasan {aud - sent:.1f} s: la voz es lo lento. Prueba una voz más ligera (Ajustes → Voz).")
+    total = med("total")
+    if total is not None and total >= 12:
+        tips.append(f"Un turno entero dura {total:.0f} s de mediana: casi todo es la propia respuesta hablada; una respuesta más corta ahorra más que cualquier ajuste.")
+    return tips or ["Todo está en tiempos normales con estos datos: no hay nada que optimizar."]
+
+
 def summary(path=None):
     """Texto listo para mostrar: medianas y p90 por tipo de turno, la etapa que más pesa y los turnos más lentos."""
     data = rows(path)
@@ -97,6 +134,8 @@ def summary(path=None):
         parts = {"oír y transcribir": llm["stt"][0], "esperar al modelo": llm["token"][0], "sintetizar la voz": max(0.0, llm["audio"][0] - llm["token"][0])}
         worst = max(parts, key=parts.get)
         lines.append(f"  → lo que más pesa en un turno con modelo: {worst} (~{parts[worst]:.1f} s de ~{sum(parts.values()):.1f} s hasta oír la respuesta)")
+    lines.append("  qué podrías cambiar:")
+    lines += [f"    • {t}" for t in suggestions(data)]
     slow = sorted(data, key=lambda d: d["total"], reverse=True)[:5]
     lines.append("  los 5 turnos más lentos:")
     for d in slow:

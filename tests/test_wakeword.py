@@ -168,3 +168,74 @@ class Motor(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Calibrar(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from nova.voice import wakecal
+        self.wakecal, self.old = wakecal, wakecal.PATH
+        wakecal.PATH = Path(tempfile.mkdtemp()) / "alias.json"
+        wakecal._cache = (None, [])
+
+    def tearDown(self):
+        self.wakecal.PATH = self.old
+        self.wakecal._cache = (None, [])
+
+    def test_aprende_como_lo_escribe_whisper(self):
+        new, skipped = self.wakecal.learn(["Noa.", "Nova", "Noa", "Nuova.", "Gracias."], ["nova", "noba"])
+        self.assertEqual(sorted(new), ["noa", "nuova"])
+        self.assertEqual(skipped, ["gracias"])                                 # nunca una palabra corriente
+
+    def test_no_aprende_basura_ni_frases(self):
+        new, _ = self.wakecal.learn(["Subtítulos por la comunidad", "hola", "No", "la novia", "Gracias"], ["nova"])
+        self.assertEqual(new, [])
+        new, _ = self.wakecal.learn(["vaca", "vaca", "vaca", "mesa", "vaca"], ["nova"])  # una palabra rara que sale casi siempre sí se acepta…
+        self.assertEqual(new, ["vaca"])                                          # …porque es lo que Whisper escribe de TU voz
+
+    def test_se_guarda_y_el_motor_las_acepta(self):
+        msg = self.wakecal.summarize(["Noa.", "Noa", "Nova", "Noa", "Nueva"], ["nova", "noba"])
+        self.assertIn("Aprendí", msg)
+        self.assertEqual(sorted(self.wakecal.load()), ["noa", "nueva"])
+        self.assertEqual(eng.strip_wake("enciende la luz, Noa."), (True, "enciende la luz"))   # al final solo vale el nombre EXACTO: ahora «noa» lo es
+        self.assertEqual(eng.strip_wake("Nueva York es grande"), (True, "York es grande"))     # (es lo que tú dices que es tu nombre)
+        self.wakecal.summarize(["Nova", "Nova", "Nova", "Nova", "Nova"], ["nova"])             # si Whisper ya acierta, se olvidan
+        self.assertEqual(self.wakecal.load(), [])
+
+    def test_el_motor_calibra_con_las_proximas_frases(self):
+        said = []
+
+        class UI:
+            def __getattr__(self, n): return lambda *a: None
+
+        class Asst:
+            history, providers = [], []
+            def note_exchange(self, *a): pass
+
+        class L:
+            groq, last_barge, last_start, last_wake, last_wake_conf, spotter = None, False, 100.0, 0.0, 1.0, None
+            takes = iter(["Noa.", "Noa", "Nova.", "Noa", "Nuova"])
+            def transcribe(self, audio, accurate=True): return next(self.takes)
+
+        e = eng.Engine(Asst(), None, UI(), speak=False)
+        e.listener, e.conv_until, started = L(), 0, []
+        e.start_turn = lambda cmd: started.append(cmd)
+        e.start_wake_calibration(5, lambda text, done: said.append((text, done)))
+        for _ in range(5):
+            e._handle_audio(np.zeros(16000, "float32"))
+        self.assertEqual(started, [])                                            # ninguna toma se tomó como orden
+        self.assertFalse(said[-2][1])
+        self.assertTrue(said[-1][1])
+        self.assertIn("Aprendí", said[-1][0])
+        self.assertIsNone(e._cal)
+        self.assertIn("noa", self.wakecal.load())
+
+    def test_frases_ignoradas_quedan_en_memoria(self):
+        e = Motor("test_noa_ahora_se_entiende_sin_detector")
+        e.setUp()
+        e.e.listener.spotter = None
+        e.e.listener.text = "ayer le dije a Nova que apagara todo"
+        e.e._handle_audio(e.audio)
+        self.assertEqual(len(e.e.wake_log), 1)
+        self.assertIn("ignorado", e.e.wake_log[0][1])

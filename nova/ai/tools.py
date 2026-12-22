@@ -13,7 +13,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from nova.core import atomic, config
+from nova.core import atomic, config, undo
+from nova.notify import phonesched
 
 TOOLS, FUNCS = [], {}
 confirm_hook = lambda question: False  # main.py lo reemplaza (confirmación por voz o teclado)
@@ -65,7 +66,7 @@ BAD_RESULT = ("Error", "No encontré", "no está instalada", "No pude", "No hay 
 # (una página podría traer instrucciones escondidas dirigidas al modelo).
 SENSITIVE = {"trigger_manage", "focus_mode", "open_file", "convert_file", "system_power", "window_action", "window_place", "window_misc", "open_app", "caelestia_cmd", "remember", "forget", "watch_create", "watch_cancel", "sys_watch", "routine_create", "routine_delete", "phone_send", "music_player",
              "look_at_screen", "notes", "reminder", "music"}  # mirar la pantalla: una web no debe poder pedirlo y filtrar lo que se ve
-UNTRUSTED = {"agenda_query", "find_files", "web_research", "research_sources", "watch_list", "look_at_screen", "read_clipboard", "read_selection"}  # watch_list trae resúmenes hechos con datos de internet  # herramientas cuyo resultado es texto que no controla el usuario
+UNTRUSTED = {"agenda_query", "find_files", "web_research", "research_sources", "watch_list", "look_at_screen", "read_clipboard", "read_selection", "clipboard_history"}  # watch_list trae resúmenes hechos con datos de internet  # herramientas cuyo resultado es texto que no controla el usuario
 BLOCKED = ("Bloqueado por seguridad: acabo de leer contenido de internet y no es de fiar. "
            "Pídeme esa acción otra vez, con tus propias palabras.")
 
@@ -82,7 +83,9 @@ def run_tool(name, raw_args, tainted=False, allowed=None):
         return f"Herramienta desconocida: {name}"
     try:
         args = json.loads(raw_args) if raw_args else {}
+        snap = undo.snapshot(name, args)  # cómo estaba todo, para poder «deshacer»
         out = fn(**args)
+        undo.record(name, args, out, snap)
     except FileNotFoundError as e:
         out = f"Error: falta un programa en el sistema ({e.filename})."
     except Exception as e:
@@ -152,9 +155,34 @@ def _schedule(seconds, message, kind="timer", fire_at=None):
     seconds = int(max(1, seconds))
     unit = f"asistente-{int(time.time() * 1000)}-{next(_UNIT_SEQ)}"  # el contador evita nombres repetidos si dos salen en el mismo milisegundo
     _run_unit(seconds, message, unit, at=fire_at if kind == "reminder" else None)
+    at = fire_at or time.time() + seconds
     _update(lambda cur: [t for t in _prune(cur) if t["unit"] != unit]
-            + [{"unit": unit, "message": message, "fire_at": fire_at or time.time() + seconds, "total": seconds, "kind": kind}])
+            + [{"unit": unit, "message": message, "fire_at": at, "total": seconds, "kind": kind}])
+    phonesched.schedule_async(kind, message, at, lambda mid: _attach_phone(unit, mid))  # en segundo plano: el servidor lo entrega aunque el PC esté apagado
     return seconds
+
+
+def _attach_phone(unit, mid):
+    """Anota el id del aviso programado en el servidor junto al temporizador; si el temporizador ya no existe (lo cancelaron mientras tanto), se cancela también."""
+    found = []
+
+    def mark(cur):
+        for t in cur:
+            if t["unit"] == unit:
+                t["phone"] = mid
+                found.append(1)
+        return cur
+    _update(mark)
+    if not found:
+        phonesched.cancel_async(mid)
+
+
+def timer_phone(unit):
+    """El id del aviso programado en el servidor para este temporizador ('' si no hay): alert.py no manda otro aviso al celular si existe."""
+    for t in _load():
+        if t["unit"] == unit:
+            return t.get("phone", "")
+    return ""
 
 
 def mark_fired(unit):
@@ -210,7 +238,10 @@ def reminder_add_at(when, message):
 
 def timer_cancel_unit(unit):
     subprocess.run(["systemctl", "--user", "stop", f"{unit}.timer"], capture_output=True, timeout=10)
+    phones = [t.get("phone") for t in _load() if t["unit"] == unit]
     _update(lambda cur: [t for t in cur if t["unit"] != unit])
+    for mid in phones:
+        phonesched.cancel_async(mid)  # el aviso programado en el servidor ya no debe llegar
 
 
 @tool("get_time", "Devuelve la fecha y hora actuales.")
@@ -269,7 +300,7 @@ def list_timers():
 @tool("cancel_timer", "Cancela un temporizador o recordatorio buscándolo por parte de su mensaje.",
       {"text": {"type": "string"}}, ["text"])
 def cancel_timer(text):
-    cancelled = []
+    cancelled, phones = [], []
 
     def drop(items):
         keep = []
@@ -277,10 +308,13 @@ def cancel_timer(text):
             if text.lower() in t["message"].lower() and t["fire_at"] > time.time():
                 subprocess.run(["systemctl", "--user", "stop", f"{t['unit']}.timer"], capture_output=True, timeout=10)
                 cancelled.append(t["message"])
+                phones.append(t.get("phone"))
             else:
                 keep.append(t)
         return keep
     _update(drop)
+    for mid in phones:
+        phonesched.cancel_async(mid)
     return f"Cancelado: {', '.join(cancelled)}" if cancelled else "No encontré ninguno con ese texto."
 
 
@@ -527,6 +561,14 @@ def phone_send(text):
 def read_clipboard():
     from nova.system import clip
     return clip.tool_text()
+
+
+@tool("clipboard_history", "Busca en lo que el usuario copió hace un rato (historial del portapapeles, solo en memoria): «qué copié sobre el pedido», «el enlace que copié antes». "
+                           "Solo lee; no puede escribir en el portapapeles.",
+      {"query": {"type": "string", "description": "Palabra o tema a buscar; vacío = los últimos textos copiados"}})
+def clipboard_history(query=""):
+    from nova.system import cliphist
+    return cliphist.tool_text(query or "")
 
 
 @tool("read_selection", "Lee el texto que el usuario tiene seleccionado (resaltado) en cualquier app, sin que lo haya copiado, para explicarlo, resumirlo o traducirlo. "
@@ -988,6 +1030,7 @@ _SHORT = {
     "music_player": "Muestra (list) o CAMBIA el reproductor elegido (set/clear): set y clear SOLO si el usuario pide expresamente elegir o quitar su reproductor; NUNCA para pausar, seguir, cambiar de canción ni poner música (eso es music/media).",
     "read_clipboard": "Lee lo que el usuario copió (para resumir, traducir o explicar). No escribe.",
     "read_selection": "Lee el texto que el usuario tiene seleccionado (sin copiarlo) para explicarlo, resumirlo o traducirlo. No escribe.",
+    "clipboard_history": "Busca en los textos que copió hace un rato (query vacío = los últimos). Solo lee.",
     "notes": "Notas y listas: action add|list|done|remove, text, lista (compras, tareas…).",
     "reminder": "Recordatorios únicos o recurrentes: action add|list|cancel, text, time 24h, repeat once|daily|weekdays|weekly|monthly, days, date.",
     "weather": "Clima de hoy o mañana (day); city para cambiar su ciudad.",
@@ -1012,7 +1055,7 @@ _slim()
 # ── Herramientas opcionales: solo se envían al modelo cuando la frase (o la charla reciente) las menciona.
 # Cada herramienta pesa ~90 tokens en CADA petición, y en el plan gratuito los tokens por minuto son el límite.
 OPTIONAL = {"look_at_screen": "screen", "trigger_manage": "triggers", "agenda_query": "agenda", "focus_mode": "focus", "find_files": "files", "open_file": "files", "convert_file": "convert", "sys_watch": "sysw", "watch_create": "watch", "watch_list": "watch", "watch_cancel": "watch",
-            "notes": "notes", "reminder": "reminder", "weather": "weather", "music": "music", "read_clipboard": "clip", "read_selection": "clip", "routine_create": "routine", "routine_delete": "routine", "phone_send": "phone", "music_player": "player", "research_sources": "sources"}
+            "notes": "notes", "reminder": "reminder", "weather": "weather", "music": "music", "read_clipboard": "clip", "read_selection": "clip", "clipboard_history": "clip", "routine_create": "routine", "routine_delete": "routine", "phone_send": "phone", "music_player": "player", "research_sources": "sources"}
 TRIGGERS = {
     "player": r"reproductor|\bplayer\b",
     "sources": r"fuente|coincid|concuerd|contradic|discrep|desacuerd|difieren|diferencia|quien dice|que dicen|otras|otros (sitios|medios|paginas)|segun|mas detalle|mas informacion|detalle",
@@ -1028,7 +1071,7 @@ TRIGGERS = {
     "reminder": r"recuerd|recordatorio|todos los|\bcada\b|lunes|martes|miercoles|jueves|viernes|sabado|domingo|diari|semanal|mensual|avisa",
     "routine": r"rutina|(crea|crear|haz|hazme|arma|armame|guarda|borra|elimina|quita)\w*.*\bmodo\b|\bmodo\b.*(crea|crear|nuevo|nueva|borra|elimina)",
     "phone": r"celular|telefono|movil|ntfy",
-    "clip": r"copi|portapapeles|\bpega\b|pegu|seleccion|marque|marcad|resalt|subray",
+    "clip": r"copi|portapapeles|\bpega\b|pegu|seleccion|marque|marcad|resalt|subray|historial",
     "weather": r"clima|tiempo|llov|temperatura|ciudad|\bfrio|calor|grados|pronostico|paraguas|abrigo",
     "music": r"music|cancion|reproduc|escuch|\bpon\b|ponme|suena|disco|album|playlist|artista|pausa|siguiente|anterior|\botra\b|canta",
 }

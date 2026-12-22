@@ -1,5 +1,6 @@
 """Notas, listas («compras», «tareas»…) y recordatorios recurrentes («todos los lunes a las 9»).
 Todo local, en texto plano editable (~/.local/share/asistente/notes.json y reminders.json), sin gastar tokens al dispararse."""
+import functools
 import json
 import os
 import re
@@ -401,3 +402,25 @@ class ReminderScheduler(threading.Thread):
                 print(f"[recordatorios] {type(e).__name__}: {e}")
             first = False
             self._stop_ev.wait(self.TICK)
+
+
+# ───────────────────────── aviso de cambios (para el celular) ─────────────────────────
+ON_CHANGE = None  # el asistente lo conecta: cada vez que cambia un recordatorio, se pone al día el servidor de avisos del celular
+
+
+def _announce_change(fn):
+    @functools.wraps(fn)
+    def wrapper(*a, **k):
+        out = fn(*a, **k)
+        cb = ON_CHANGE
+        if cb:
+            try:
+                cb()
+            except Exception:  # noqa: BLE001 - avisar del cambio nunca debe romper el cambio
+                pass
+        return out
+    return wrapper
+
+
+for _name in ("add_reminder", "reschedule", "set_time", "cancel_reminder", "cancel_id", "fire"):
+    globals()[_name] = _announce_change(globals()[_name])

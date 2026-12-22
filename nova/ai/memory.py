@@ -10,7 +10,7 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-from nova.core import config
+from nova.core import config, private
 
 DIR = Path.home() / ".local/share/asistente"
 SECRET = re.compile(r"(gsk_|sk-[a-z0-9]|api[ _-]?key|contrase[ñn]a|password|passwd|\btoken\b|\bcvv\b|"
@@ -61,6 +61,8 @@ class Memory:
         return self._read(self.facts_path, [])
 
     def add(self, fact):
+        if private.active():
+            return "Estoy en modo privado: no guardo nada en la memoria."
         fact = " ".join(str(fact).split())[:240]
         if len(fact) < 4:
             return "Eso es muy corto para guardarlo."
@@ -159,6 +161,8 @@ class Memory:
 
     # ---------- conversación reciente ----------
     def save_session(self, history):
+        if private.active():
+            return  # modo privado: la conversación no se guarda
         msgs = [{"role": m["role"], "content": m["content"]} for m in history
                 if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)
                 and m["content"].strip() and not m.get("tool_calls")]

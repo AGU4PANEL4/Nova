@@ -21,7 +21,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 
-from nova.core import config
+from nova.core import config, private
 
 OWN_CLASSES = {"asistente"}  # app_id de la ventana de Nova (main.py: setDesktopFileName)
 VISION_PREFERRED = ["qwen/qwen3.6-27b", "meta-llama/llama-4-maverick-17b-128e-instruct", "meta-llama/llama-4-scout-17b-16e-instruct"]
@@ -53,7 +53,7 @@ _last = {"img": None, "t": 0.0}
 
 def _remember(img):
     """Guarda la última captura (solo en memoria, reducida) para preguntas de seguimiento."""
-    if config.VISION_KEEP <= 0:
+    if config.VISION_KEEP <= 0 or private.active():  # en modo privado no se guarda la captura para preguntas de seguimiento
         _last.update(img=None, t=0.0)
         return
     keep = img.convert("RGB")

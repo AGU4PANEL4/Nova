@@ -255,8 +255,11 @@ class AssistantWindow(QWidget):
         info.setSpacing(14)
         self.clock = InfoPill("clock", "blue", flat=True)
         self.quota = InfoPill("bolt", "green", flat=True)
+        self.priv = InfoPill("lock", "mauve", flat=True)  # solo se ve en modo privado
+        self.priv.hide()
         info.addWidget(self.clock)
         info.addWidget(self.quota)
+        info.addWidget(self.priv)
         info.addStretch()
         root.addLayout(info)
 
@@ -701,6 +704,12 @@ class AssistantWindow(QWidget):
             self.quota.set("Cupo", frac, "green" if frac > 0.5 else "yellow" if frac > 0.2 else "red")
         else:
             self.quota.set("Cupo —", None, "sub")
+        from nova.core import private
+        if private.active():
+            self.priv.set(private.label(), None, "mauve")
+            self.priv.show()
+        else:
+            self.priv.hide()
 
     # ---------- avisos ----------
     # ───────────── actualizaciones ─────────────

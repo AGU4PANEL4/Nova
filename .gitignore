@@ -46,3 +46,8 @@ nova-reporte-*.txt
 *.onnx.json
 *.gguf
 *.wav
+
+# firma del APK: NUNCA a git
+key.properties
+*.jks
+*.keystore

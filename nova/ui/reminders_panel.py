@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from nova.core import config
 from nova.features import reminders, when
-from nova.notify import phone
+from nova.notify import phone, phonesched
 from nova.ui.needinfo import sized
 from nova.ui.panels import DIM, _label, _scroll
 from nova.ui.ui_kit import ChipButton, EmptyState, GlassCard, GlassInput, IconButton, PageHeader
@@ -26,7 +26,7 @@ class RemindersPanel(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 2, 0, 0)
         v.setSpacing(9)
-        v.addWidget(PageHeader("bell", "Recordatorios", "Avisos a una fecha y hora; suenan aunque Nova esté cerrada", "peach"))
+        v.addWidget(PageHeader("bell", "Recordatorios", "Avisos a una fecha y hora; al celular llegan aunque el PC esté apagado", "peach"))
         self.input = GlassInput("ej: mañana 9:30 llamar al banco")
         self.input.submitted.connect(self.add)
         self.input.line.textChanged.connect(self._preview)
@@ -101,7 +101,9 @@ class RemindersPanel(QWidget):
         """Dice si los recordatorios llegan también al celular (y cómo conseguirlo si no)."""
         if phone.configured() and config.PHONE_REMINDERS:
             self.phone_lbl.setStyleSheet("color:#a6e3a1;font-size:9pt;")
-            self.phone_lbl.setText("📱 También te llegan al celular (ntfy).")
+            why = phonesched.why_not("reminder")
+            self.phone_lbl.setText("📱 También te llegan al celular (ntfy), aunque el PC esté apagado: se programan en el servidor hasta 3 días antes."
+                                   if not why else f"📱 También te llegan al celular (ntfy) cuando suenan en el PC. Con el PC apagado no: {why}.")
         elif phone.configured():
             self.phone_lbl.setStyleSheet(DIM)
             self.phone_lbl.setText("📱 Tu celular está conectado, pero los recordatorios no se mandan: actívalo en Ajustes → Avisos al celular.")

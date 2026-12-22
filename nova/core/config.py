@@ -75,6 +75,7 @@ NTFY_LOCAL_HOST = env("NTFY_LOCAL_HOST", "")          # dirección que usará el
 PHONE_WATCH = env("PHONE_WATCH", "1") == "1"          # mandar al celular las vigilancias cumplidas
 PHONE_REMINDERS = env("PHONE_REMINDERS", "1") == "1"  # ...los recordatorios
 PHONE_TIMERS = env("PHONE_TIMERS", "0") == "1"        # ...y los temporizadores
+PHONE_SCHEDULE = env("PHONE_SCHEDULE", "1") == "1"  # programar los avisos en el servidor ntfy: llegan al celular aunque el PC esté apagado (hasta 3 días antes)
 PHONE_LONG = env("PHONE_LONG", "1") == "1"            # ...y las tareas largas de Nova cuando terminan (investigaciones, etc.)
 LONG_TASK_SECS = int(env("LONG_TASK_SECS", "45"))     # a partir de cuántos segundos una respuesta cuenta como «tarea larga»
 CURRENCY_WORD = env("CURRENCY_WORD", "pesos")  # cómo se dice «$100» en voz alta: «100 pesos» (o «dólares», «soles», «bolívares»…)
@@ -83,6 +84,15 @@ if FOLLOWUP_MODE not in ("voice", "sound", "off"):
     FOLLOWUP_MODE = "voice"
 FOLLOWUP = FOLLOWUP_MODE != "off"  # compatibilidad
 SNOOZE_MINUTES = max(1, int(env("SNOOZE_MINUTES", "10")))  # lo que dura «Posponer» en la notificación de un recordatorio
+COMPANION = env("COMPANION", "0") == "1"  # conexión con el celular por la misma Wi-Fi (HTTPS + QR): apagada hasta que la actives en Ajustes
+COMPANION_PORT = int(env("COMPANION_PORT", "8731"))
+COMPANION_CLIPBOARD = env("COMPANION_CLIPBOARD", "1") == "1"  # el celular puede enviar texto al portapapeles del PC y pedir el actual
+COMPANION_MAX_MB = max(1, int(env("COMPANION_MAX_MB", "200")))  # tamaño máximo de un archivo que sube el celular
+COMPANION_PAIR_MINUTES = max(1, int(env("COMPANION_PAIR_MINUTES", "3")))  # lo que vale un código de vinculación (QR)
+COMPANION_TAILSCALE = env("COMPANION_TAILSCALE", "1") == "1"  # aceptar también las direcciones de Tailscale (100.64.0.0/10) para usarlo fuera de casa
+COMPANION_INBOX = env("COMPANION_INBOX", "")  # dónde caen los archivos que manda el celular (vacío = Descargas/Nova-del-celular)
+COMPANION_OUTBOX = env("COMPANION_OUTBOX", "")  # lo que el celular puede bajar del PC (vacío = Descargas/Nova-para-el-celular)
+CLIP_HISTORY = env("CLIP_HISTORY", "1") == "1"  # recordar (solo en memoria) lo que copias, para «pega lo anterior» o «¿qué copié sobre…?»
 TRACE_LOCAL = env("TRACE_LOCAL", "1") == "1"  # mostrar «⚡ orden local · …» cuando Nova resuelve algo sin el modelo, para saber por qué hizo eso
 DUCK_MUSIC = env("DUCK_MUSIC", "1") == "1"  # bajar la música mientras Nova te escucha y habla
 DUCK_LEVEL = float(env("DUCK_LEVEL", "0.25"))  # a qué fracción del volumen actual se baja

@@ -358,8 +358,9 @@ class Clipboard(Isolated):
     def test_the_model_can_read_but_never_write_the_clipboard(self):
         names = {t["function"]["name"] for t in tools.TOOLS}
         self.assertIn("read_clipboard", names)
-        self.assertFalse([n for n in names if "clip" in n and n != "read_clipboard"])
+        self.assertFalse([n for n in names if "clip" in n and n not in ("read_clipboard", "clipboard_history")])  # el historial también es SOLO lectura
         self.assertIn("read_clipboard", tools.UNTRUSTED)                  # lo leído no es de fiar
+        self.assertIn("clipboard_history", tools.UNTRUSTED)
         self.assertNotIn("wl-copy", json.dumps(tools.TOOLS))
         self.assertIn("read_clipboard", {t["function"]["name"] for t in tools.select("resume lo que copié por favor")})
         self.assertNotIn("read_clipboard", {t["function"]["name"] for t in tools.select("sube el volumen al máximo por favor ahora")})

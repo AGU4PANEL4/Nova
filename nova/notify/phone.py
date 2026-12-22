@@ -72,8 +72,9 @@ def server_ok(server):
     return False
 
 
-def send(title, message, priority=3, tags=(), topic=None, server=None, token=None, timeout=8):
-    """Publica un aviso. Lanza PhoneError con el motivo si no se pudo."""
+def send(title, message, priority=3, tags=(), topic=None, server=None, token=None, timeout=8, delay=None):
+    """Publica un aviso. Lanza PhoneError con el motivo si no se pudo. `delay` (timestamp unix) lo deja PROGRAMADO en el servidor, que lo entrega a esa
+    hora aunque este PC esté apagado. Devuelve la respuesta del servidor (con el `id` del mensaje, que sirve para cancelarlo)."""
     topic = topic if topic is not None else config.NTFY_TOPIC
     server = (server or default_server()).strip().rstrip("/")
     token = ("" if (config.NTFY_LOCAL and server == default_server()) else config.NTFY_TOKEN) if token is None else token
@@ -83,13 +84,15 @@ def send(title, message, priority=3, tags=(), topic=None, server=None, token=Non
         raise PhoneError("el servidor debe ser https:// (http:// solo en tu red local)")
     body = {"topic": topic, "title": _clean(title, 100), "message": _clean(message, 900) or "(vacío)",
             "priority": int(max(1, min(5, priority))), "tags": [re.sub(r"[^a-z0-9_]", "", str(t).lower())[:30] for t in tags if t]}
+    if delay:
+        body["delay"] = str(int(delay))
     headers = {"Content-Type": "application/json; charset=utf-8", "User-Agent": "asistente-nova"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(server, data=json.dumps(body, ensure_ascii=False).encode("utf-8"), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            r.read()
+            raw = r.read()
     except urllib.error.HTTPError as e:
         why = {400: "el servidor rechazó el mensaje", 401: "falta o no vale el token", 403: "sin permiso para ese tema (revisa el token)",
                404: "el servidor no existe en esa dirección", 429: "el servidor dice que mandaste demasiados mensajes"}.get(
@@ -97,6 +100,47 @@ def send(title, message, priority=3, tags=(), topic=None, server=None, token=Non
         raise PhoneError(f"{why} ({e.code})") from e
     except (urllib.error.URLError, OSError) as e:
         raise PhoneError("sin conexión con el servidor") from e
+    try:
+        out = json.loads(raw.decode("utf-8"))
+        return out if isinstance(out, dict) else {}
+    except ValueError:
+        return {}
+
+
+def cancel_message(message_id, topic=None, server=None, token=None, timeout=8):
+    """Cancela un aviso PROGRAMADO que todavía no llegó (DELETE /tema/id). Lanza PhoneError si no se pudo (p. ej. un servidor propio antiguo)."""
+    topic = topic if topic is not None else config.NTFY_TOPIC
+    server = (server or default_server()).strip().rstrip("/")
+    token = (("" if (config.NTFY_LOCAL and server == default_server()) else config.NTFY_TOKEN) if token is None else token)
+    if not valid_topic(topic) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(message_id or "")) or not server_ok(server):
+        raise PhoneError("datos no válidos para cancelar")
+    headers = {"User-Agent": "asistente-nova"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(f"{server}/{topic}/{message_id}", headers=headers, method="DELETE")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            r.read()
+    except urllib.error.HTTPError as e:
+        raise PhoneError(f"el servidor no pudo cancelarlo ({e.code})") from e
+    except (urllib.error.URLError, OSError) as e:
+        raise PhoneError("sin conexión con el servidor") from e
+
+
+_sched_sent = deque()
+MAX_SCHEDULED_PER_HOUR = 60
+
+
+def allow_scheduling():
+    """Tope propio para PROGRAMAR avisos (un lote de recordatorios que se repiten son varios mensajes de golpe; no es lo mismo que un aviso suelto)."""
+    now = time.time()
+    with _lock:
+        while _sched_sent and now - _sched_sent[0] > 3600:
+            _sched_sent.popleft()
+        if len(_sched_sent) >= MAX_SCHEDULED_PER_HOUR:
+            return False
+        _sched_sent.append(now)
+        return True
 
 
 def _allow():

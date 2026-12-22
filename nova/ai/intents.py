@@ -73,6 +73,32 @@ def mentions_music(text):
 
 _CITY = re.compile(r"^(?:mi ciudad es|cambia mi ciudad a|mi ciudad ahora es|vivo en la ciudad de|mi ciudad para el clima es)\s+(.+)$")
 _CLIP_SHOW = re.compile(r"^(?:que (?:hay en el portapapeles|copie|tengo copiado|llevo copiado)|lee(?:me)? (?:lo que copie|el portapapeles)|dime lo que copie)$")
+_CLIP_PREV = re.compile(r"^(?:nova,? )?(?:por favor )?(?:pega|pegame|copia|copiame|recupera|recuperame|ponme|vuelve a copiar)(?: de nuevo| otra vez)? (?:lo|el|el texto) (?:anterior|penultimo|que copie antes)(?: del portapapeles)?(?: por favor)?$")
+_CLIP_NTH = re.compile(r"^(?:nova,? )?(?:por favor )?(?:copia|copiame|recupera|recuperame|ponme|pon|pega|pegame)(?: de nuevo| otra vez)? (?:el|la|lo) (?:numero )?(primero|segundo|tercero|cuarto|quinto|sexto|\d+) "
+                       r"(?:del|de el|en el) (?:historial|portapapeles)(?: por favor)?$")
+_CLIP_LIST = re.compile(r"^(?:nova,? )?(?:por favor )?(?:(?:muestrame|ensename|dime|lista|leeme|lee) (?:el )?historial del portapapeles|que (?:he|e) copiado(?: hoy| hace un rato| ultimamente| antes)?|"
+                        r"que copie (?:hace un rato|antes|ultimamente)|que (?:cosas )?copie)$")
+_ORD = {"primero": 1, "segundo": 2, "tercero": 3, "cuarto": 4, "quinto": 5, "sexto": 6}
+
+
+def _clip_prev(n):
+    from nova.system import clip, cliphist
+    try:
+        item = cliphist.copy_back(n)
+    except clip.ClipError as e:
+        return f"No pude: {e}."
+    return f"Listo, volví a copiar «{cliphist.preview(item['text'], 60)}». Pégalo con Control V."
+
+
+def _clip_list():
+    from nova.system import cliphist
+    items = cliphist.entries()
+    if not items:
+        return "No tengo textos copiados todavía."
+    top = items[:5]
+    return "Lo último que copiaste: " + "; ".join(f"{i}, {cliphist.preview(it['text'], 45)} ({cliphist.age(it['at'])})" for i, it in enumerate(top, 1)) + ". Dime «copia el segundo del historial» para recuperar uno."
+
+
 _COPY_LAST = re.compile(r"^(?:copia(?:lo|la)?(?: al portapapeles)?|copia eso|copia (?:la|tu) respuesta|copia lo que (?:dijiste|acabas de decir))$")
 _READ_SCREEN = re.compile(r"^(?:nova,? )?(?:por favor )?(?:lee|leeme|lee en voz alta|leeme en voz alta)(?: el texto de| lo que (?:dice|hay en|hay de))? "
                           r"(?:esta |la |mi )?(ventana|pantalla)(?: en voz alta)?$")
@@ -139,6 +165,58 @@ def ends_with_farewell(text, max_words=14):
     """¿La frase termina despidiéndose («gracias por todo, hasta luego»)? No sirve para decidir qué hacer con la orden, solo para cerrar la charla."""
     n = norm(text)
     return bool(n) and len(n.split()) <= max_words and "?" not in text and bool(_BYE_LOOSE_END.search(n))
+
+
+_UNDO = re.compile(r"^(?:nova,? )?(?:por favor )?(?:(?:no,? )?deshaz(?:lo|la)?(?: eso| esto| lo ultimo| lo que hiciste| lo que acabas de hacer)?|deshacer(?: eso| lo ultimo)?|"
+                   r"revierte(?:lo)?(?: eso| lo ultimo)?|cancela (?:lo ultimo|eso que acabas de hacer|lo que acabas de hacer)|quita lo ultimo que hiciste|"
+                   r"eso no(?:,? deshazlo)?|no,? eso no|no queria eso|me equivoque|ese no)(?: por favor)?$")
+
+
+def is_undo(text):
+    """«Deshaz eso», «eso no», «cancela lo último»: revierte la última acción de Nova (temporizador, nota, volumen…)."""
+    return bool(_UNDO.match(norm(text).strip(" ,.!?¡¿")))
+
+
+_PRIV_ON = re.compile(r"^(?:nova,? )?(?:por favor )?(?:(?:activa|activame|entra en|entremos en|ponte en|pon(?:me)? en|empieza|inicia|pasa a|vamos a)(?: el)? modo privado|modo privado|"
+                      r"no guardes (?:esto|nada|lo siguiente|lo que (?:te )?(?:diga|digo))|esto es privado)"
+                      r"(?: (?:(?:por|durante|unos) )?((?:media hora|(?:\d+|un|una|dos|tres|cuatro|cinco|diez|quince|veinte|treinta)(?: y media)? (?:horas?|minutos?|mins?)(?: y media)?)))?(?: por favor)?$")
+_PRIV_OFF = re.compile(r"^(?:nova,? )?(?:por favor )?(?:(?:sal|salgamos|salte|salir|desactiva|quita|termina|apaga|deja|cancela)(?: del| el| de)? modo privado|"
+                       r"ya no (?:hace falta|quiero|necesito) (?:el )?modo privado|ya puedes guardar(?: de nuevo| otra vez)?)(?: por favor)?$")
+_FORGET_CONV = re.compile(r"^(?:nova,? )?(?:por favor )?(?:olvida|borra|olvidate de)(?: toda)? (?:esta conversacion|la conversacion|lo que hablamos|lo que acabamos de hablar|lo de ahora)(?: por favor)?$")
+_DUR = re.compile(r"(media|una|un|dos|tres|cuatro|cinco|diez|quince|veinte|treinta|\d+)\s*(?:y media )?(horas?|minutos?|mins?|hora|min)?")
+_NUMW = {"un": 1, "una": 1, "dos": 2, "tres": 3, "cuatro": 4, "cinco": 5, "diez": 10, "quince": 15, "veinte": 20, "treinta": 30}
+
+
+def _minutes(phrase):
+    """«30 minutos», «media hora», «una hora», «2 horas y media» → minutos (None si no se entiende)."""
+    p = norm(phrase or "").strip()
+    if not p:
+        return None
+    if p.startswith("media hora"):
+        return 30
+    m = _DUR.match(p)
+    if not m:
+        return None
+    word, unit = m.group(1), m.group(2) or ""
+    n = int(word) if word.isdigit() else _NUMW.get(word)
+    if n is None:
+        return None
+    mins = n * 60 if unit.startswith("hora") else n
+    return mins + (30 if "y media" in p and unit.startswith("hora") else 0)
+
+
+def private_request(text):
+    """«Modo privado» / «no guardes esto» → ("on", minutos o None); «sal del modo privado» → ("off", None);
+    «olvida esta conversación» → ("forget", None); otra cosa → None."""
+    n = norm(text).strip(" ,.!?¡¿")
+    m = _PRIV_ON.match(n)
+    if m:
+        return "on", _minutes(m.group(1)) if m.group(1) else None
+    if _PRIV_OFF.match(n):
+        return "off", None
+    if _FORGET_CONV.match(n):
+        return "forget", None
+    return None
 
 
 _DECLINE = re.compile(r"^(?:(?:ok|oka|vale|bueno|bien|pues|nova|gracias|muchas gracias|por ahora|por el momento|asi|ya)[ ,]+)*"
@@ -671,6 +749,14 @@ def resolve(text, last_reply=None):
         return _hit("archivos", fl)
     if _CLIP_SHOW.match(n):
         return _hit("portapapeles", _clip_show)
+    if _CLIP_PREV.match(n):
+        return _hit("recuperar lo anterior del portapapeles", lambda say: _say(say, _clip_prev(2)))
+    m = _CLIP_NTH.match(n)
+    if m:
+        k = _ORD.get(m.group(1)) or int(m.group(1))
+        return _hit(f"recuperar el {k} del historial del portapapeles", lambda say: _say(say, _clip_prev(k)))
+    if _CLIP_LIST.match(n):
+        return _hit("historial del portapapeles", lambda say: _say(say, _clip_list()))
     m = _READ_SCREEN.match(n)
     if m:
         area = "window" if m.group(1) == "ventana" else "screen"

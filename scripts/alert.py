@@ -16,13 +16,16 @@ def main(args):
     unit = args.pop(0) if args and args[0].startswith("asistente-") else None
     msg = " ".join(args) or "Tiempo cumplido"
     kind = tools.timer_kind(unit) if unit else "timer"
+    scheduled = tools.timer_phone(unit) if unit else ""  # ¿ya lo programó ntfy en su servidor? entonces el celular lo recibe de allí (sin doble aviso)
     if unit:
         tools.mark_fired(unit)  # sonó: ya no cuenta como perdido
     title = "⏰ Recordatorio" if kind == "reminder" else "⏱ Temporizador"
     if kind == "reminder":
         reminders.remember_fired(msg)  # «pospón eso diez minutos» sabrá de cuál hablas
     proc = reminders.notify_with_snooze(title, msg)  # con botón «Posponer»; si el escritorio no admite botones, sale la notificación normal
-    if kind == "reminder":
+    if scheduled:
+        pass  # el servidor de ntfy lo entrega solo (así llega aunque este PC se apague a medias)
+    elif kind == "reminder":
         phone.notify("reminder", "⏰ Recordatorio", msg, priority=4, tags=["alarm_clock"], wait=True)  # si está activado en Ajustes
     else:
         phone.notify("timer", "⏱ Temporizador", msg, priority=4, tags=["hourglass_flowing_sand"], wait=True)
