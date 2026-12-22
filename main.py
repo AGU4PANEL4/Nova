@@ -15,6 +15,14 @@ from pathlib import Path
 
 os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.services=false;qt.qpa.wayland.textinput=false")  # avisos inofensivos
 
+# Red de seguridad de las actualizaciones: ANTES de importar nada de Nova (si la versión nueva está rota, aquí aún se puede volver a la anterior)
+import bootguard  # noqa: E402
+
+_UTILITY = {"--doctor", "--report", "--latency", "--export", "--import", "--phone-test", "--companion", "--companion-service", "--companion-run", "--pair", "--devices", "--revoke", "--send-to-phone", "--wake-calibrate", "--icon", "--help", "-h", "--setup-check"}
+BOOT_NOTE = "" if _UTILITY & set(sys.argv[1:]) else bootguard.start(Path(__file__).resolve().parent)
+if BOOT_NOTE:
+    print(BOOT_NOTE, flush=True)
+
 from nova.core import config
 from nova.core.engine import Engine
 from nova.core.events import NullUI
@@ -48,6 +56,10 @@ def run_gui(assistant, debug, notes=(), setup=False, force_wizard=False):
     win = AssistantWindow(ui, engine, setup=setup, force_wizard=force_wizard)
     win.setWindowIcon(branding.app_icon())
     win.show()
+    bootguard.confirm()  # la versión (nueva o no) llegó a abrirse: ya no hace falta vigilarla
+    note = bootguard.take_rollback_notice()
+    if note:
+        QTimer.singleShot(2000, lambda: ui.toast(f"⏪ Volví a {note['to_label'] or 'la versión anterior'}: {note['from_label'] or 'la nueva'} {note['reason']}."))
     if splash:
         splash.set_status("Listo")
         splash.finish()
@@ -97,6 +109,16 @@ def main():
     ap.add_argument("--doctor", action="store_true", help="diagnóstico: revisa claves, audio, herramientas y servicios")
     ap.add_argument("--report", action="store_true", help="guarda en tu carpeta personal un reporte (sistema, Hyprland, música, voz, diagnóstico y últimos eventos) para compartir")
     ap.add_argument("--latency", action="store_true", help="cuánto tarda Nova en cada etapa de un turno (oír, pensar, hablar) según tus últimas conversaciones")
+    ap.add_argument("--wake-calibrate", action="store_true", help="te oye decir el nombre varias veces y aprende cómo lo escribe Whisper en tu caso (mejora la activación)")
+    ap.add_argument("--phone-test", action="store_true", help="comprueba con tu servidor ntfy que los avisos PROGRAMADOS llegan a su hora y que se pueden cancelar")
+    ap.add_argument("--companion", action="store_true", help="arranca SOLO el servidor del celular (sin abrir Nova) y enseña el QR, para probar la conexión")
+    ap.add_argument("--companion-service", choices=["on", "off", "status"], help="instala/quita el servidor del celular como servicio: sigue disponible aunque Nova esté cerrada")
+    ap.add_argument("--companion-run", action="store_true", help=argparse.SUPPRESS)  # lo que ejecuta el servicio (sin ventana ni voz)
+    ap.add_argument("--pair", action="store_true", help="un QR nuevo para vincular un celular (Nova o --companion tiene que estar en marcha)")
+    ap.add_argument("--devices", action="store_true", help="los celulares vinculados a Nova")
+    ap.add_argument("--cloud", nargs="*", metavar="ACCIÓN", help="nube opcional y cifrada para ver la agenda desde cualquier red: init | connect URL | test | status | rotate | off")
+    ap.add_argument("--revoke", metavar="ID", help="quita un celular vinculado (mira los ids con --devices)")
+    ap.add_argument("--send-to-phone", metavar="ARCHIVO", help="deja un archivo para bajarlo desde el celular (carpeta Nova-para-el-celular)")
     ap.add_argument("--export", nargs="?", const="", metavar="RUTA", help="guarda una copia de seguridad de tus notas, recordatorios, memoria, rutinas y ajustes en un .zip")
     ap.add_argument("--with-keys", action="store_true", help="con --export: incluye también las claves del .env (guarda el zip como una contraseña)")
     ap.add_argument("--import", dest="import_zip", metavar="ZIP", help="restaura una copia hecha con --export (antes guarda lo actual aparte)")
@@ -113,6 +135,25 @@ def main():
     if args.latency:
         from nova.core import latency
         sys.exit(latency.run())
+    if args.cloud is not None:
+        from nova.companion import cloud
+        sys.exit(cloud.run_cli(args.cloud))
+    if args.companion_run:
+        from nova.companion import service
+        sys.exit(service.run_headless())
+    if args.companion_service:
+        from nova.companion import service
+        sys.exit(service.run_cli(args.companion_service))
+    if args.companion or args.pair or args.devices or args.revoke or args.send_to_phone:
+        from nova.companion import cli
+        sys.exit(cli.run_server() if args.companion else cli.run_pair() if args.pair else cli.run_devices() if args.devices
+                 else cli.run_revoke(args.revoke) if args.revoke else cli.run_send(args.send_to_phone))
+    if args.phone_test:
+        from nova.notify import phonesched
+        sys.exit(phonesched.selftest())
+    if args.wake_calibrate:
+        from nova.voice import wakecal
+        sys.exit(wakecal.run())
     if args.export is not None:
         from nova.core import backup
         sys.exit(backup.run_export(([args.export] if args.export else []) + (["--with-keys"] if args.with_keys else [])))
@@ -156,7 +197,9 @@ def main():
 
     try:
         if args.text:
-            Engine(assistant, Speaker() if args.speak else None, NullUI(), speak=args.speak, debug=args.debug).text_loop()
+            eng = Engine(assistant, Speaker() if args.speak else None, NullUI(), speak=args.speak, debug=args.debug)
+            bootguard.confirm()
+            eng.text_loop()
             return
         if config.GUI and not args.no_gui:
             try:
@@ -167,6 +210,7 @@ def main():
                 run_gui(assistant, args.debug, notes, setup=setup, force_wizard=args.setup)
                 return
         engine = Engine(assistant, Speaker(), NullUI(), speak=True, debug=args.debug)
+        bootguard.confirm()
         signal.signal(signal.SIGUSR1, lambda *_: engine.request_wake())
         from nova.core import services
         threading.Thread(target=services.ensure_searxng, daemon=True).start()

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#11111b">
+<title>Nova</title>
+<style nonce="__NONCE__">
+:root{--bg:#11111b;--card:#1e1e2e;--line:#313244;--tx:#cdd6f4;--dim:#9399b2;--ac:#cba6f7;--ok:#a6e3a1;--bad:#f38ba8;--pe:#fab387}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif}
+body{padding:env(safe-area-inset-top) 0 calc(76px + env(safe-area-inset-bottom))}
+header{padding:14px 16px 6px;display:flex;align-items:center;gap:8px}h1{font-size:20px;margin:0;color:var(--ac)}
+#sub{color:var(--dim);font-size:13px;flex:1}main{padding:6px 14px 14px;max-width:640px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:10px 0}
+h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:16px 2px 4px}
+.row{display:flex;gap:8px;align-items:center}.row>*{min-width:0}.grow{flex:1}
+input,textarea,select{width:100%;background:#181825;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:inherit}
+textarea{min-height:90px;resize:vertical}
+button{background:var(--ac);color:#11111b;border:0;border-radius:10px;padding:11px 14px;font:inherit;font-weight:600}
+button.sec{background:#313244;color:var(--tx)}button.x{background:transparent;color:var(--bad);padding:6px 10px;font-size:18px}
+button:disabled{opacity:.5}.item{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}.big{font-variant-numeric:tabular-nums;font-size:22px;color:var(--pe);min-width:84px}
+.dim{color:var(--dim);font-size:13px}.ok{color:var(--ok)}.bad{color:var(--bad)}.done{text-decoration:line-through;color:var(--dim)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#181825;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:transparent;color:var(--dim);border-radius:0;padding:14px 4px;font-size:13px}nav button.on{color:var(--ac)}
+pre{white-space:pre-wrap;word-break:break-word;font:inherit;margin:0}.hide{display:none}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 0}.chips button{padding:7px 11px;font-size:14px}
+progress{width:100%;height:8px}
+</style>
+</head>
+<body>
+<header><h1 id="title">Nova</h1><span id="sub"></span><button class="sec" id="out" hidden>Salir</button></header>
+<main>
+<section id="pair" hidden>
+  <div class="card"><h2 style="margin-top:0">Vincular este celular</h2>
+    <p class="dim">En Nova: Ajustes → Celular → «Vincular un celular» y escanea el QR con la cámara. O escribe aquí el código.</p>
+    <input id="code" placeholder="Código de vinculación" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="row" style="margin-top:8px"><input id="devname" class="grow" placeholder="Nombre de este celular"><button id="pairgo">Vincular</button></div>
+    <p id="pairmsg" class="dim"></p></div>
+</section>
+<section id="today" hidden>
+  <h2>Temporizadores</h2><div class="card" id="timers"></div>
+  <div class="card"><div class="row"><input id="tmin" type="number" inputmode="decimal" min="0.1" step="any" placeholder="Minutos" style="width:96px"><input id="tmsg" class="grow" placeholder="Para qué (opcional)"><button id="tadd">Crear</button></div></div>
+  <h2>Recordatorios</h2><div class="card" id="rems"></div>
+  <div class="card"><input id="rtext" placeholder="mañana 9:30 llamar al banco"><div class="chips" id="rchips"></div>
+    <div class="row" style="margin-top:8px"><button id="radd" class="grow">Crear recordatorio</button></div><p id="rmsg" class="dim"></p></div>
+</section>
+<section id="notes" hidden>
+  <h2>Notas</h2><div class="row"><select id="nlist" class="grow"></select></div><div class="card" id="nitems"></div>
+  <div class="card"><div class="row"><input id="ntext" class="grow" placeholder="Nueva nota"><button id="nadd">Añadir</button></div>
+    <input id="nnew" placeholder="Lista (vacío = la elegida arriba)" style="margin-top:8px"></div>
+</section>
+<section id="files" hidden>
+  <h2>Enviar al PC</h2><div class="card"><input id="fup" type="file" multiple><progress id="fprog" max="100" value="0" hidden></progress><p id="fmsg" class="dim"></p></div>
+  <h2>Del PC al celular</h2><div class="card" id="flist"></div><p class="dim">Lo que pongas en la carpeta «Nova-para-el-celular» del PC aparece aquí.</p>
+</section>
+<section id="more" hidden>
+  <h2>Buscar en internet</h2><div class="card"><div class="row"><input id="q" class="grow" placeholder="¿Qué quieres saber?"><button id="qgo">Buscar</button></div><pre id="qans" class="dim" style="margin-top:10px"></pre></div>
+  <h2>Portapapeles</h2><div class="card"><textarea id="cbtext" placeholder="Texto para el portapapeles del PC"></textarea>
+    <div class="row" style="margin-top:8px"><button id="cbsend" class="grow">Enviar al PC</button><button id="cbget" class="sec grow">Traer del PC</button></div><pre id="cbans" style="margin-top:10px"></pre><p id="cbmsg" class="dim"></p></div>
+  <h2>Este celular</h2><div class="card"><button class="sec" id="unpair">Desvincular de Nova</button><p id="stat" class="dim"></p></div>
+</section>
+</main>
+<nav id="nav" hidden><button data-t="today" class="on">Hoy</button><button data-t="notes">Notas</button><button data-t="files">Archivos</button><button data-t="more">Más</button></nav>
+<script nonce="__NONCE__">
+"use strict";
+const $=s=>document.querySelector(s), KEY="nova_token";
+let token=localStorage.getItem(KEY)||"", tab="today", agenda={timers:[],reminders:[]}, timerClock=null;
+function el(tag,props,...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(props||{})){if(k==="class")e.className=v;else if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else e.setAttribute(k,v)}for(const c of kids)e.append(c);return e}
+async function api(method,path,body){
+  const r=await fetch("/api/"+path,{method,headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
+  let data={};try{data=await r.json()}catch(e){}
+  if(r.status===401){logout(true);throw new Error("Vuelve a vincular el celular")}
+  if(!r.ok)throw new Error(data.error||("Error "+r.status));return data}
+function show(){const paired=!!token;$("#pair").hidden=paired;$("#nav").hidden=!paired;$("#out").hidden=!paired;
+  for(const t of["today","notes","files","more"])$("#"+t).hidden=!(paired&&tab===t);
+  for(const b of document.querySelectorAll("nav button"))b.classList.toggle("on",b.dataset.t===tab)}
+function logout(silent){token="";localStorage.removeItem(KEY);show();if(!silent)$("#pairmsg").textContent=""}
+function fmtRemaining(s){s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0")}
+function fmtWhen(ts){const d=new Date(ts*1000),n=new Date(),same=d.toDateString()===n.toDateString(),tm=d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+  return same?"hoy "+tm:d.toLocaleDateString([],{weekday:"short",day:"numeric",month:"short"})+" "+tm}
+function say(id,text,cls){const e=$(id);e.textContent=text;e.className="dim "+(cls||"")}
+// ---- vincular
+async function doPair(code,name){
+  say("#pairmsg","Vinculando…");
+  try{const r=await fetch("/api/pair",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code,name})});const d=await r.json();
+    if(!r.ok)throw new Error(d.error||"No se pudo vincular");
+    token=d.token;localStorage.setItem(KEY,token);history.replaceState(null,"",location.pathname);$("#sub").textContent=d.name;show();refresh()}
+  catch(e){say("#pairmsg",e.message,"bad")}}
+$("#pairgo").addEventListener("click",()=>doPair($("#code").value.trim(),$("#devname").value.trim()||"Celular"));
+$("#out").addEventListener("click",()=>logout());
+$("#unpair").addEventListener("click",async()=>{try{await api("POST","unpair",{})}catch(e){}logout()});
+// ---- hoy
+function renderToday(){
+  const t=$("#timers");t.replaceChildren();
+  if(!agenda.timers.length)t.append(el("div",{class:"dim"},"No hay temporizadores"));
+  for(const x of agenda.timers)t.append(el("div",{class:"item"},el("div",{class:"big","data-at":x.when},fmtRemaining(x.when-Date.now()/1000)),el("div",{class:"grow"},x.text),
+    el("button",{class:"x",onclick:()=>del("timers",x.id)},"✕")));
+  const r=$("#rems");r.replaceChildren();
+  if(!agenda.reminders.length)r.append(el("div",{class:"dim"},"No hay recordatorios"));
+  for(const x of agenda.reminders)r.append(el("div",{class:"item"},el("div",{class:"grow"},el("div",{},x.text),el("div",{class:"dim"},fmtWhen(x.when)+(x.repeat?" · "+x.repeat:""))),
+    el("button",{class:"sec",onclick:()=>snooze(x.id)},"+10"),el("button",{class:"x",onclick:()=>del("reminders",x.id)},"✕")))}
+async function del(kind,id){try{const d=await api("DELETE",kind+"/"+encodeURIComponent(id));agenda={...agenda,...d};renderToday()}catch(e){say("#rmsg",e.message,"bad")}}
+async function snooze(id){try{const d=await api("POST","reminders/"+encodeURIComponent(id)+"/snooze",{minutes:10});agenda.reminders=d.reminders;renderToday()}catch(e){say("#rmsg",e.message,"bad")}}
+$("#tadd").addEventListener("click",async()=>{const m=parseFloat($("#tmin").value);if(!(m>0))return;
+  try{const d=await api("POST","timers",{minutes:m,message:$("#tmsg").value});agenda.timers=d.timers;$("#tmin").value="";$("#tmsg").value="";renderToday()}catch(e){say("#rmsg",e.message,"bad")}});
+$("#radd").addEventListener("click",async()=>{const text=$("#rtext").value.trim();if(!text)return;say("#rmsg","");
+  try{const d=await api("POST","reminders",{text});agenda.reminders=d.reminders;$("#rtext").value="";say("#rmsg","Listo: "+fmtWhen(d.created.when),"ok");renderToday()}catch(e){say("#rmsg",e.message,"bad")}});
+for(const c of["en 10 minutos ","mañana 9:00 ","hoy 20:00 ","todos los días 8:00 "])$("#rchips").append(el("button",{class:"sec",onclick:()=>{$("#rtext").value=c;$("#rtext").focus()}},c.trim()));
+// ---- notas
+let noteList="";
+async function loadNotes(){try{const d=await api("GET","notes"+(noteList?"?lista="+encodeURIComponent(noteList):""));
+  const sel=$("#nlist");sel.replaceChildren(el("option",{value:""},"Todas las listas"));for(const l of d.lists)sel.append(el("option",{value:l},l));sel.value=noteList;
+  const box=$("#nitems");box.replaceChildren();if(!d.items.length)box.append(el("div",{class:"dim"},"Sin notas"));
+  for(const n of d.items)box.append(el("div",{class:"item"},el("input",{type:"checkbox",style:"width:auto"+";",onchange:()=>noteOp("POST","notes/"+n.id+"/toggle")}),
+    el("div",{class:"grow "+(n.done?"done":"")},n.text,el("div",{class:"dim"},n.label)),el("button",{class:"x",onclick:()=>noteOp("DELETE","notes/"+n.id)},"✕")));
+  box.querySelectorAll("input[type=checkbox]").forEach((c,i)=>c.checked=d.items[i].done)}catch(e){$("#nitems").textContent=e.message}}
+async function noteOp(m,p){try{await api(m,p);loadNotes()}catch(e){$("#nitems").textContent=e.message}}
+$("#nlist").addEventListener("change",e=>{noteList=e.target.value;loadNotes()});
+$("#nadd").addEventListener("click",async()=>{const text=$("#ntext").value.trim();if(!text)return;
+  try{await api("POST","notes",{text,lista:$("#nnew").value.trim()||noteList});$("#ntext").value="";loadNotes()}catch(e){$("#nitems").textContent=e.message}});
+// ---- archivos
+function fmtSize(b){return b>1048576?(b/1048576).toFixed(1)+" MB":Math.max(1,Math.round(b/1024))+" KB"}
+async function loadFiles(){try{const d=await api("GET","files");const box=$("#flist");box.replaceChildren();if(!d.files.length)box.append(el("div",{class:"dim"},"No hay archivos para el celular"));
+  for(const f of d.files)box.append(el("div",{class:"item"},el("div",{class:"grow"},f.name,el("div",{class:"dim"},fmtSize(f.size))),el("button",{class:"sec",onclick:()=>download(f.name)},"Bajar"),el("button",{class:"x",onclick:async()=>{await api("DELETE","files/"+encodeURIComponent(f.name));loadFiles()}},"✕")))}catch(e){$("#flist").textContent=e.message}}
+async function download(name){try{say("#fmsg","Bajando…");const r=await fetch("/api/files/"+encodeURIComponent(name),{headers:{"Authorization":"Bearer "+token}});if(!r.ok)throw new Error("No se pudo bajar");
+  const url=URL.createObjectURL(await r.blob());const a=el("a",{href:url,download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);say("#fmsg","Listo: "+name,"ok")}catch(e){say("#fmsg",e.message,"bad")}}
+$("#fup").addEventListener("change",async e=>{const list=[...e.target.files];const bar=$("#fprog");
+  for(const f of list){await new Promise(res=>{const x=new XMLHttpRequest();x.open("POST","/api/files?name="+encodeURIComponent(f.name));x.setRequestHeader("Authorization","Bearer "+token);
+    bar.hidden=false;bar.value=0;say("#fmsg","Enviando "+f.name+"…");x.upload.onprogress=ev=>{if(ev.lengthComputable)bar.value=ev.loaded*100/ev.total};
+    x.onload=()=>{let d={};try{d=JSON.parse(x.responseText)}catch(_){}say("#fmsg",x.status<300?"Enviado: "+d.name:(d.error||"Error "+x.status),x.status<300?"ok":"bad");res()};x.onerror=()=>{say("#fmsg","Se cortó la conexión","bad");res()};x.send(f)})}
+  bar.hidden=true;e.target.value=""});
+// ---- más
+$("#qgo").addEventListener("click",async()=>{const q=$("#q").value.trim();if(!q)return;$("#qans").textContent="Buscando…";$("#qgo").disabled=true;
+  try{$("#qans").textContent=(await api("POST","search",{query:q})).answer}catch(e){$("#qans").textContent=e.message}$("#qgo").disabled=false});
+$("#cbsend").addEventListener("click",async()=>{try{const d=await api("POST","clipboard",{text:$("#cbtext").value});say("#cbmsg","Enviado ("+d.chars+" caracteres): ya puedes pegarlo en el PC","ok")}catch(e){say("#cbmsg",e.message,"bad")}});
+$("#cbget").addEventListener("click",async()=>{try{const d=await api("GET","clipboard");$("#cbans").textContent=d.text;try{await navigator.clipboard.writeText(d.text);say("#cbmsg","Copiado en este celular","ok")}catch(_){say("#cbmsg","")}}catch(e){say("#cbmsg",e.message,"bad")}});
+async function loadStatus(){try{const d=await api("GET","status");$("#stat").textContent=d.private?"🔒 Nova está en modo privado":""}catch(e){}}
+// ---- general
+async function refresh(){if(!token)return;try{if(tab==="today"){agenda=await api("GET","agenda");renderToday()}else if(tab==="notes")loadNotes();else if(tab==="files")loadFiles();else loadStatus()}catch(e){}}
+for(const b of document.querySelectorAll("nav button"))b.addEventListener("click",()=>{tab=b.dataset.t;show();refresh()});
+setInterval(()=>{for(const d of document.querySelectorAll("[data-at]"))d.textContent=fmtRemaining(d.dataset.at-Date.now()/1000)},1000);
+setInterval(()=>{if(!document.hidden)refresh()},15000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh()});
+(function init(){const h=new URLSearchParams(location.hash.slice(1));const c=h.get("pair");$("#devname").value=/Android/.test(navigator.userAgent)?"Celular Android":/iPhone|iPad/.test(navigator.userAgent)?"iPhone":"Navegador";
+  if(c){$("#code").value=c;history.replaceState(null,"",location.pathname);if(!token)doPair(c,$("#devname").value)}show();refresh()})();
+</script>
+</body>
+</html>

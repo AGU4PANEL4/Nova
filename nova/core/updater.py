@@ -19,7 +19,13 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import sys
+
 from nova.core import config
+
+if str(config.BASE) not in sys.path:
+    sys.path.insert(0, str(config.BASE))
+import bootguard  # noqa: E402  (en la raíz del proyecto: solo librería estándar, para funcionar aunque lo demás esté roto)
 
 CHANNELS = ("tags", "stable", "dev")
 _TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$")
@@ -83,7 +89,7 @@ def version(root=None):
     root = Path(root or config.BASE)
     if not is_git_checkout(root):
         return ""
-    return _git(root, "describe", "--tags", "--always")[1]
+    return _git(root, "describe", "--tags", "--always", "--match", "v[0-9]*")[1]  # (solo versiones de Nova: las etiquetas app-vX.Y.Z son de la app móvil)
 
 
 def _best_tag(root, upstream, stable_only=False):
@@ -250,16 +256,42 @@ def apply(root=None, timeout=60):
         return Result(False, f"Hay cambios tuyos sin guardar en {files}{'…' if len(dirty.splitlines()) > 4 else ''}. Guárdalos con git commit (o git stash) y vuelve a intentarlo.")
     before_hash = _req_hash(root)
     before_version = version(root) or info.local
+    before_full = _git(root, "rev-parse", "HEAD")[1]
     code, out = _git(root, "merge", "--ff-only", "--quiet", f"{info.remote_full}", timeout=timeout)
     if code != 0:
         return Result(False, f"No pude aplicar la actualización: {out[-160:]}", info.local)
     after = _git(root, "rev-parse", "--short", "HEAD")[1]
     shown_before, shown_after = before_version, version(root) or after
+    bootguard.record_update(before_full, shown_before, _git(root, "rev-parse", "HEAD")[1], shown_after)  # para poder volver atrás
     deps = ""
     if _req_hash(root) != before_hash:
         ok, msg = install_deps(root)
         deps = "instaladas" if ok else msg
     return Result(True, f"Actualizada ({shown_before} → {shown_after}).", info.local, after, deps)
+
+
+def can_rollback(root=None):
+    """(posible, motivo, entrada) de volver a la versión anterior a la última actualización."""
+    return bootguard.can_rollback(Path(root or config.BASE))
+
+
+def rollback(root=None):
+    """Vuelve a la versión de antes de la última actualización (y reinstala las dependencias si cambiaron). → Result."""
+    root = Path(root or config.BASE)
+    ok, why, last = bootguard.can_rollback(root)
+    if not ok:
+        return Result(False, f"No puedo volver atrás: {why}.")
+    before_hash = _req_hash(root)
+    before = _git(root, "rev-parse", "--short", "HEAD")[1]
+    ok, msg = bootguard.rollback(root)
+    if not ok:
+        return Result(False, msg)
+    after = _git(root, "rev-parse", "--short", "HEAD")[1]
+    deps = ""
+    if _req_hash(root) != before_hash:
+        good, text = install_deps(root)
+        deps = "instaladas" if good else text
+    return Result(True, msg, before, after, deps)
 
 
 # ───────────── cuándo comprobar solas y qué se omitió ─────────────
@@ -269,9 +301,9 @@ def auto_enabled():
 
 
 def skipped(info):
-    """¿Dijiste «ahora no» a ESTE commit? Un commit más nuevo vuelve a avisar."""
+    """¿Dijiste «ahora no» a ESTE commit (o volviste atrás desde él)? Un commit más nuevo vuelve a avisar."""
     from nova.ui import uiprefs
-    return bool(info.remote_full) and uiprefs.get("update_skipped") == info.remote_full
+    return bool(info.remote_full) and (uiprefs.get("update_skipped") == info.remote_full or bootguard.blocked() == info.remote_full)
 
 
 def skip(info):

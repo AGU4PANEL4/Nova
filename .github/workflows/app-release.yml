@@ -1,0 +1,119 @@
+# Compila, firma y publica el APK de la app móvil (carpeta nova_phone/) cada vez que subes una etiqueta  app-vX.Y.Z :
+#     git tag app-v1.0.1 && git push origin app-v1.0.1
+# (Las etiquetas vX.Y.Z a secas son las versiones de Nova en el PC: no tocan esto.) Guía: nova_phone/RELEASES.md
+name: Publicar APK de la app
+
+on:
+  push:
+    tags: ["app-v[0-9]*"]
+
+permissions:
+  contents: write # (para crear la Release)
+
+concurrency:
+  group: app-release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: nova_phone
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versión a partir de la etiqueta
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#app-v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+            echo "::error::La etiqueta «$TAG» no es una versión de la app (usa por ejemplo app-v1.0.1)."
+            exit 1
+          fi
+          CORE="${VERSION%%[-+]*}"
+          IFS=. read -r MA MI PA <<< "$CORE"
+          # el código de versión de Android tiene que crecer siempre: mayor*10000 + menor*100 + parche
+          CODE=$(( MA * 10000 + MI * 100 + PA ))
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Versión $VERSION (código $CODE)"
+
+      - name: Preparar la firma
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          AL: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KS" ] || [ -z "$PW" ] || [ -z "$AL" ]; then
+            echo "::error::Faltan los secretos de firma (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS). Mira nova_phone/RELEASES.md, paso 2."
+            exit 1
+          fi
+          echo "$KS" | base64 -d > android/app/nova-release.jks
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=nova-release.jks\n' "$PW" "$PW" "$AL" > android/key.properties
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      - name: Pruebas
+        run: |
+          dart run tool/cloud_crypto_test.dart
+          dart run tool/pending_test.dart
+          dart run tool/updater_test.dart
+          python3 tool/test_tools.py
+
+      - name: Compilar el APK
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          CODE: ${{ steps.ver.outputs.code }}
+          REPO: ${{ github.repository }}
+        run: |
+          flutter build apk --release \
+            --build-name="$VERSION" --build-number="$CODE" \
+            --dart-define=APP_VERSION="$VERSION" --dart-define=GITHUB_REPO="$REPO" \
+            --dart-define=RELEASE_TAG_PREFIX=app-v
+
+      - name: Comprobar que está firmado con TU llave (no con la de depuración)
+        run: |
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | tee cert.txt
+          if grep -qi "Android Debug" cert.txt; then
+            echo "::error::El APK salió firmado con la llave de depuración: revisa que tools/setup_signing.py se ejecutó y se subió el cambio de build.gradle."
+            exit 1
+          fi
+          {
+            echo "### Huella de la llave de firma"
+            echo "Debe ser siempre la misma en todas las versiones:"
+            grep "certificate SHA-256 digest" cert.txt | sed 's/^/    /'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Nombre final y huella
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk "nova-${VERSION}.apk"
+          sha256sum "nova-${VERSION}.apk" > "nova-${VERSION}.apk.sha256"
+
+      - name: Publicar la Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Nova (app) ${{ steps.ver.outputs.version }}
+          files: |
+            nova_phone/nova-${{ steps.ver.outputs.version }}.apk
+            nova_phone/nova-${{ steps.ver.outputs.version }}.apk.sha256
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: "false" # «Latest» del repositorio no debe ser un APK
+          fail_on_unmatched_files: true

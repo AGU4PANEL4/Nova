@@ -1,4 +1,5 @@
 """Motor del asistente: escucha continua, turnos, interrupciones (barge-in), confirmaciones y estados para la UI."""
+import collections
 import difflib
 from datetime import date, datetime
 import os
@@ -14,10 +15,12 @@ from pathlib import Path
 
 from nova.core import config
 from nova.voice import chime
+from nova.voice import wakecal
 from nova.voice import wakeword
 from nova.voice import dictation
 from nova.voice import ducking
 from nova.ai import intents
+from nova.ai.memory import MEMORY
 from nova.system import music
 from nova.system import playback
 from nova.features import notes
@@ -26,14 +29,20 @@ from nova.features import focus
 from nova.system import sysmon
 from nova.features import triggers
 from nova.core import latency
+from nova.core import private
+from nova.core import undo
 from nova.core import usage
 from nova.notify import ntfylocal
+from nova.companion import cloud as companion_cloud
+from nova.companion import server as companion_server
 from nova.notify import phone
+from nova.notify import phonesched
 from nova.features import reminders
 from nova.features import routines
 from nova.ai import tools
 from nova.ui import uiprefs
 from nova.system import clip
+from nova.system import cliphist
 from nova.system import vision
 from nova.features import watches
 from nova.core.events import NullUI
@@ -55,7 +64,7 @@ def norm(s):
 
 def strip_wake(text):
     """(encontrado, orden_sin_el_nombre). El nombre cuenta al empezar o terminar la frase (ver voice/wakeword.py)."""
-    found, rest, _how = wakeword.find(text, config.WAKE_WORDS, config.WAKE_POSITION, config.WAKE_FUZZY, config.WAKE_FUZZY_MIN)
+    found, rest, _how = wakeword.find(text, list(config.WAKE_WORDS) + wakecal.load(), config.WAKE_POSITION, config.WAKE_FUZZY, config.WAKE_FUZZY_MIN)
     return found, rest
 
 
@@ -108,10 +117,17 @@ class Engine:
         self.focus = focus.Focus(self.on_focus_event, music=music)
         focus.set_instance(self.focus)
         self.reminders = None
+        self.phone_sync = None
+        self.cloud_sync = None
+        self.companion = None  # el servidor para el celular (misma Wi-Fi), si está activado
         self.dictating, self.dictate_until, self.dsession = False, 0.0, None
         self.ducker = ducking.Ducker(idle=lambda: not self.busy()) if config.DUCK_MUSIC else None
         self._phone_check = 0.0
         self.closing = False  # una despedida está en curso: al acabar no se deja abierta la ventana de conversación
+        self._private_keep, self._private_timer = None, None  # los mensajes de antes del modo privado / el aviso de que termina
+        self.wake_log = collections.deque(maxlen=20)  # (hora, frase, motivo) de lo que se ignoró: SOLO en memoria, para Ajustes → Nombre y detector
+        self.listening_started = False
+        self._cal = None  # calibración del nombre en curso: {"left", "texts", "cb"}
         self._awaiting_more = 0.0  # cuándo preguntó «¿algo más?»: un «no, gracias» justo después cierra la conversación
         self._stt = None  # (cuándo, segundos que tardó en transcribir lo último que dijiste): para medir la latencia
         if speaker is not None:
@@ -187,6 +203,13 @@ class Engine:
         if awaiting and time.time() - awaiting < config.CONVERSATION_WINDOW + 5 and intents.is_followup_decline(text):
             self._why = "despedida (cierra la conversación)"  # contestó «no, gracias» a «¿algo más?»
             return self._farewell
+        priv = intents.private_request(text)
+        if priv:  # «modo privado», «sal del modo privado», «olvida esta conversación»
+            self._why = {"on": "modo privado: activar", "off": "modo privado: salir", "forget": "olvidar la conversación"}[priv[0]]
+            return lambda token, say: self._private_job(priv[0], priv[1], say)
+        if intents.is_undo(text):  # «deshaz eso»: revierte la última acción reciente
+            self._why = "deshacer lo último"
+            return self._undo_last
         if intents.is_farewell(text):  # «eso es todo»: cierra la conversación hasta que digas «Nova»
             self._why = "despedida (cierra la conversación)"
             return self._farewell
@@ -815,7 +838,14 @@ class Engine:
         if self.reminders:
             return
         self.reminders = notes.ReminderScheduler(self.on_reminder)
+        self.phone_sync = phonesched.Syncer()  # deja los recordatorios programados en el servidor de ntfy: llegan al celular con el PC apagado
+        self.cloud_sync = companion_cloud.CloudSyncer()  # sube la agenda cifrada al buzón en la nube (si lo configuraste): el celular la ve desde cualquier red
+        notes.ON_CHANGE = companion_cloud.chain(self.phone_sync.kick, self.cloud_sync.kick)
         self.reminders.start()
+        self.phone_sync.start()
+        self.cloud_sync.start()
+        if config.COMPANION:
+            self.companion_enable(True)
 
     def on_reminder(self, rem, missed):
         """Toca un recordatorio (o se perdió mientras el equipo estaba apagado). Se llama desde el hilo de fondo."""
@@ -828,7 +858,8 @@ class Engine:
         proc = reminders.notify_with_snooze("⏰ Recordatorio", rem["text"])  # con botón «Posponer»
         if proc is not None:
             threading.Thread(target=self._wait_snooze, args=(proc, rem["text"]), daemon=True).start()
-        phone.notify("reminder", "⏰ Recordatorio" + (" (se pasó)" if missed else ""), rem["text"], priority=4, tags=["alarm_clock"])
+        if not phonesched.consume(rem.get("id"), rem.get("next_fire", 0)):  # si el servidor ya lo tenía programado, el celular lo recibe de allí (sin doble aviso)
+            phone.notify("reminder", "⏰ Recordatorio" + (" (se pasó)" if missed else ""), rem["text"], priority=4, tags=["alarm_clock"])
         try:
             self.assistant.note_exchange("(recordatorio automático)", f"Sonó el recordatorio «{rem['text']}».")
         except Exception:
@@ -847,6 +878,83 @@ class Engine:
             pass
         self._awaiting_more = 0.0
         return made
+
+    def _private_job(self, kind, minutes, say):
+        if kind == "forget":
+            self.assistant.history.clear()
+            MEMORY.save_session([])
+            vision.forget()
+            msg = "Listo, olvidé esta conversación."
+        elif kind == "off":
+            msg = "Salí del modo privado." if self._end_private() else "No estaba en modo privado."
+        else:
+            self._begin_private(minutes)
+            until = f" Durante {minutes:g} minutos." if minutes else ""
+            msg = f"Modo privado activado.{until} No guardo nada de lo que hablemos hasta que me digas «sal del modo privado»."
+        say(msg)
+        return msg
+
+    def _begin_private(self, minutes=None):
+        if not private.active():
+            self._private_keep = {id(m) for m in self.assistant.history}  # lo que ya había; todo mensaje nuevo se olvidará al salir
+        private.start(minutes)
+        self.wake_log.clear()
+        vision.forget()
+        cliphist.clear()
+        if self._private_timer:
+            self._private_timer.cancel()
+        if minutes:
+            self._private_timer = threading.Timer(float(minutes) * 60 + 0.5, self._private_expired)
+            self._private_timer.daemon = True
+            self._private_timer.start()
+        self.ui.toast("🔒 Modo privado: no se guarda nada de lo que hablemos")
+
+    def _end_private(self):
+        """Sale del modo privado y olvida lo hablado dentro. → True si estaba activo."""
+        was = private.active() or self._private_keep is not None
+        private.stop()
+        if self._private_timer:
+            self._private_timer.cancel()
+            self._private_timer = None
+        if self._private_keep is not None:
+            self.assistant.history = [m for m in self.assistant.history if id(m) in self._private_keep]  # la conversación privada desaparece
+            self._private_keep = None
+        vision.forget()
+        undo.clear()
+        if was:
+            self.ui.toast("🔓 Saliste del modo privado")
+        return was
+
+    def _private_expired(self):
+        self._end_private()
+        self.ui.notice("🔓 Terminó el modo privado: olvidé lo que hablamos dentro.")
+
+    def _undo_last(self, token, say):
+        ok, msg = undo.undo()
+        say(msg)
+        self.ui.emotion("happy" if ok else "sad")
+        return msg
+
+    def companion_enable(self, on):
+        """Enciende o apaga el servidor para el celular. → (ok, mensaje)."""
+        if not on:
+            if self.companion:
+                self.companion.stop()
+                self.companion = None
+            return True, "apagado"
+        if self.companion and self.companion.running:
+            return True, "ya estaba en marcha"
+        if companion_server.is_running(config.COMPANION_PORT):  # el servicio del celular ya está sirviendo: no se compite por el puerto
+            return True, "ya hay un servidor en marcha (el servicio del celular)"
+        self.companion = companion_server.Companion(on_event=self._companion_event)
+        ok, msg = self.companion.start()
+        print(f"📱 Celular: {msg}", flush=True)
+        if not ok:
+            self.companion = None
+        return ok, msg
+
+    def _companion_event(self, text, path=None):
+        self.ui.toast(text)  # «📱 Pixel vinculado», «📎 Pixel te envió foto.jpg» (el archivo queda en Descargas/Nova-del-celular)
 
     def _wait_snooze(self, proc, text):
         new = reminders.snooze_if_clicked(proc, text, "reminder")
@@ -920,6 +1028,9 @@ class Engine:
 
     # ---------- bucle de voz ----------
     def voice_loop(self):
+        if config.CLIP_HISTORY:
+            cliphist.start()  # recuerda (solo en memoria) lo que copias
+        self.listening_started = True  # Ajustes → «Calibrar mi voz» necesita el micrófono ya en marcha
         tools.confirm_hook = self.confirm
         tools.need_info_hook = self.ui.need_info
         if self.ducker and ducking.recover():
@@ -1029,6 +1140,8 @@ class Engine:
 
     def _wake_note(self, msg):
         """Por qué se ignoró una frase (solo se imprime con --debug): para ajustar WAKE_POSITION / WAKE_FUZZY_MIN con datos."""
+        if not private.active():  # en modo privado no se apunta ni lo que se ignoró
+            self.wake_log.append((time.time(), msg))
         if self.debug:
             print(f"  {msg}")
 
@@ -1050,7 +1163,35 @@ class Engine:
         m = difflib.SequenceMatcher(None, t, said, autojunk=False).find_longest_match(0, len(t), 0, len(said))
         return m.size / len(t) > 0.7
 
+    def start_wake_calibration(self, takes, callback):
+        """Calibra el nombre: las próximas `takes` frases que oiga el micrófono se toman como «tu nombre» (se ve cómo las escribe Whisper).
+        callback(texto, terminado) se llama en cada paso, desde otro hilo."""
+        self._cal = {"left": int(takes), "total": int(takes), "texts": [], "cb": callback}
+        callback(f"Di «{config.WAKE_WORDS[0]}» (1 de {takes})…", False)
+
+    def cancel_wake_calibration(self):
+        self._cal = None
+
+    def _cal_take(self, audio):
+        cal = self._cal
+        try:
+            text = self.listener.transcribe(audio, accurate=True)
+        except Exception as e:  # noqa: BLE001
+            text = ""
+            print(f"[calibrar] {type(e).__name__}: {e}")
+        cal["texts"].append(text)
+        cal["left"] -= 1
+        n = len(cal["texts"])
+        if cal["left"] > 0:
+            cal["cb"](f"Oí «{text}». Di «{config.WAKE_WORDS[0]}» otra vez ({n + 1} de {cal['total']})…", False)
+        else:
+            self._cal = None
+            cal["cb"](wakecal.summarize(cal["texts"], config.WAKE_WORDS), True)
+        self._rest_state()
+
     def _handle_audio(self, audio):
+        if self._cal:  # calibrando el nombre: esta frase es una toma, no una orden
+            return self._cal_take(audio)
         barge, t0 = self.listener.last_barge, self.listener.last_start
         if t0 < self.deaf_until:  # empezó durante la despedida o justo después: es la propia voz de Nova, su eco o ruido; no es una orden
             self._rest_state()
@@ -1154,6 +1295,13 @@ class Engine:
             pass
         if self.reminders:
             self.reminders.stop()
+        if self.companion:
+            self.companion.stop()
+        if self.phone_sync:
+            self.phone_sync.stop()
+            notes.ON_CHANGE = None
+        if self.cloud_sync:
+            self.cloud_sync.stop()
         if self.ducker:
             self.ducker.restore()  # no dejes la música baja al cerrar
         ntfylocal.SERVER.stop()

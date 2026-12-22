@@ -1,0 +1,15 @@
+[Unit]
+Description=Nova: servidor para el celular (misma Wi-Fi)
+After=default.target network.target
+
+[Service]
+Type=simple
+WorkingDirectory=__DIR__
+# start-session.sh espera a que Hyprland esté listo (para el portapapeles) y arranca el servidor SIN abrir la ventana ni la voz
+ExecStart=__DIR__/start-session.sh --companion-run
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

@@ -47,6 +47,18 @@ class TagsChannel(Tagged):
         info = updater.check(self.user)
         self.assertEqual((info.state, info.behind, info.target), (updater.AVAILABLE, 1, ""))
 
+    def test_app_releases_in_the_same_repo_do_not_count_as_nova_versions(self):
+        """El APK de la app móvil se publica en este mismo repositorio con etiquetas app-vX.Y.Z: Nova no debe tomarlas por sus versiones."""
+        self.tag("v0.1.0")
+        git(self.user, "pull", "-q", "--tags")
+        self.publish(msg="cambio de la app")
+        self.tag("app-v9.0.0")                                                         # una versión de la app «más alta» que cualquiera de Nova
+        git(self.user, "pull", "-q", "--tags")
+        self.assertTrue(updater.version(self.user).startswith("v0.1.0"), updater.version(self.user))   # lo que Nova muestra como SU versión
+        info = updater.check(self.user)
+        self.assertEqual(info.target, "v0.1.0")                                        # la versión de referencia es la de Nova…
+        self.assertNotEqual(info.state, updater.AVAILABLE)                             # …y la etiqueta de la app no se ofrece como actualización
+
     def test_untagged_commits_are_not_an_update_once_versions_exist(self):
         self.tag("v0.1.0-alpha.1")
         git(self.user, "pull", "-q", "--tags")

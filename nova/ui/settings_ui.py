@@ -5,6 +5,7 @@ import json
 import os
 import re
 import threading
+import time
 import unicodedata
 import urllib.parse
 
@@ -849,6 +850,12 @@ class UpdatesSection(Section):
         self.go = chip("Actualizar ahora", "green", 140)
         self.go.hide()
         self.row(self.find, self.go, stretch_first=False)
+        self.back = chip("Volver a la versión anterior", "peach", 220)
+        self.back.clicked.connect(self.rollback)
+        self.back.hide()  # solo aparece si hay una actualización a la que volver
+        self.back_why = _label("", DIM, True)
+        self.row(self.back, stretch_first=False)
+        self.v.addWidget(self.back_why)
         self.news = _label("", DIM, True)
         self.v.addWidget(self.news)
         self.v.addWidget(self.status)
@@ -862,6 +869,7 @@ class UpdatesSection(Section):
         if not self._shown:  # la versión se lee la primera vez que se abre Ajustes, no al crear la ventana
             self._shown = True
             self.refresh_version()
+            self.refresh_back()
 
     def set_channel(self):
         key = self.channel.currentData()
@@ -870,6 +878,41 @@ class UpdatesSection(Section):
         self.news.setText("")
         self.say({"tags": "Recibirás las versiones etiquetadas, también las alpha y beta.", "stable": "Solo recibirás versiones estables (sin alpha ni beta).",
                   "dev": "Recibirás cada cambio que se publique (puede estar a medio hacer)."}[key] + " Pulsa «Buscar actualizaciones».")
+
+    def refresh_back(self):
+        """Muestra «Volver a la versión anterior» solo si se puede (y por qué no, si no)."""
+        def done(res):
+            try:
+                ok, why, last = res[1] if res[0] else (False, "", None)
+                self.back.setVisible(bool(last))
+                self.back.setEnabled(ok)
+                self.back.setText(f"Volver a {last['from_label']}" if ok and last and last.get("from_label") else "Volver a la versión anterior")
+                self.back_why.setText("" if ok or not last else f"No se puede volver atrás: {why}.")
+            except RuntimeError:
+                pass
+        run_bg(self.updater.can_rollback, done)
+
+    def rollback(self):
+        self.back.setEnabled(False)
+        self.say("Volviendo a la versión anterior…", "wait")
+
+        def done(res):
+            try:
+                if not res[0]:
+                    self.refresh_back()
+                    return self.say(f"✘ {type(res[1]).__name__}: {str(res[1])[:90]}", "err")
+                r = res[1]
+                self.refresh_version()
+                self.refresh_back()
+                if not r.ok:
+                    return self.say("✘ " + r.message, "err")
+                self.go.hide()
+                self.news.setText("")
+                self.say(f"✔ {r.message} Reinicia Nova para usarla. No te volveré a ofrecer esa actualización.")
+                self.needs_restart.emit()
+            except RuntimeError:
+                pass
+        run_bg(self.updater.rollback, done)
 
     def refresh_version(self):
         def done(res):
@@ -932,6 +975,7 @@ class UpdatesSection(Section):
                 self.go.hide()
                 self.news.setText("")
                 self.refresh_version()
+                self.refresh_back()
                 extra = f" Dependencias: {r.deps}." if r.deps and r.deps != "instaladas" else (" Dependencias nuevas instaladas." if r.deps else "")
                 self.say(f"✔ {r.message}{extra} Reinicia Nova para usar la versión nueva.")
                 self.needs_restart.emit()
@@ -1180,13 +1224,15 @@ class PhoneSection(Section):
     """Avisos al celular con ntfy. Dos modos: el servidor público ntfy.sh, o DIRECTO desde tu PC (Nova lanza su propio servidor ntfy,
     sin servidor externo; Android). Los cambios se aplican al guardar y no hace falta reiniciar."""
     TOGGLES = (("PHONE_WATCH", "Vigilancias cumplidas", True), ("PHONE_REMINDERS", "Recordatorios", True), ("PHONE_TIMERS", "Temporizadores", False),
-               ("PHONE_LONG", "Tareas largas de Nova terminadas", True))
+               ("PHONE_LONG", "Tareas largas de Nova terminadas", True),
+               ("PHONE_SCHEDULE", "Con el PC apagado", True))
     progress = Signal(str)
 
     def __init__(self):
         super().__init__("Avisos al celular (ntfy)",
                          "Instala la app gratuita «ntfy» en tu celular, genera un tema y escanea el QR (o escríbelo a mano en la app). "
-                         "El tema funciona como una contraseña: quien lo sepa puede leer tus avisos.", "peach")
+                         "El tema funciona como una contraseña: quien lo sepa puede leer tus avisos. Con «Con el PC apagado» marcado, los recordatorios y temporizadores "
+                         "se dejan programados en el servidor de ntfy y llegan aunque el PC esté apagado (hasta 3 días antes; el texto espera allí hasta su hora).", "peach")
         saved = self._saved()
         self.mode = QComboBox()
         self.mode.setStyleSheet(COMBO_CSS)
@@ -1419,7 +1465,9 @@ class PhoneSection(Section):
 
 
 class WakeSection(Section):
-    def __init__(self):
+    cal_msg = Signal(str, bool)  # lo que cuenta la calibración (se emite desde el hilo de la voz)
+
+    def __init__(self, engine=None):
         super().__init__("Nombre y detector",
                          "El detector ligero (Vosk) oye solo el nombre, gasta muy poca CPU y evita falsos avisos. Pruébalo con tu voz antes de usarlo.",
                          "yellow")
@@ -1441,12 +1489,26 @@ class WakeSection(Section):
         self.pos.setCurrentIndex(1 if self._saved_pos == "anywhere" else 0)
         self.pos.activated.connect(lambda _: self.changed.emit())
         self.btn = chip("Probar detector (6 s)", "yellow")
+        self.engine_ref = engine
+        self.cal_btn = chip("Calibrar mi voz", "green", 150)
+        self.ign_btn = chip("Frases ignoradas", "blue", 150)
+        self.learned = _label("", DIM, True)
+        self.ign = _label("", DIM, True)
         self.v.addWidget(_label("Palabras de activación (separadas por comas)", DIM))
         self.v.addWidget(self.words)
         self.v.addWidget(self.engine)
         self.v.addWidget(_label("Cuándo cuenta el nombre (si se activa sola, deja «al empezar o terminar»)", DIM, True))
         self.v.addWidget(self.pos)
         self.row(self.status, self.btn)
+        if engine is not None:  # (el asistente de primer uso no tiene aún la voz en marcha)
+            self.v.addWidget(_label("¿No te entiende el nombre? Dilo 5 veces y aprende cómo lo escribe Whisper en tu caso.", DIM, True))
+            self.row(self.cal_btn, self.ign_btn, stretch_first=False)
+            self.v.addWidget(self.learned)
+            self.v.addWidget(self.ign)
+            self.cal_btn.clicked.connect(self.calibrate)
+            self.ign_btn.clicked.connect(self.show_ignored)
+            self.cal_msg.connect(self._cal_msg)
+            self._show_learned()
         self.engine.activated.connect(lambda _: self.changed.emit())
         self.words.textChanged.connect(lambda _: self.changed.emit())
         self.btn.clicked.connect(self.test)
@@ -1454,6 +1516,33 @@ class WakeSection(Section):
         ok, why = wake.available()
         if not ok:
             self.say("ℹ El detector ligero aún no está disponible: " + why, "wait")
+
+    def _show_learned(self):
+        from nova.voice import wakecal
+        names = wakecal.load()
+        self.learned.setText(f"Variantes aprendidas: {', '.join(names)}." if names else "")
+
+    def calibrate(self):
+        eng = self.engine_ref
+        if getattr(eng, "_cal", None):  # segundo clic: cancelar
+            eng.cancel_wake_calibration()
+            self.cal_btn.setText("Calibrar mi voz")
+            return self.say("Calibración cancelada.")
+        if not getattr(eng, "listening_started", False):
+            return self.say("✘ La voz aún no está en marcha (falta la clave o reiniciar Nova).", "err")
+        self.cal_btn.setText("Cancelar")
+        eng.start_wake_calibration(5, lambda text, done: self.cal_msg.emit(text, done))
+
+    def _cal_msg(self, text, done):
+        self.say(text, "wait" if not done else ("ok" if text.startswith("✔") else "dim"))
+        if done:
+            self.cal_btn.setText("Calibrar mi voz")
+            self._show_learned()
+
+    def show_ignored(self):
+        log = list(getattr(self.engine_ref, "wake_log", []))[-8:]
+        self.ign.setText("\n".join(f"{time.strftime('%H:%M:%S', time.localtime(t))}  {m}" for t, m in reversed(log))
+                         if log else "Todavía no ignoré ninguna frase (solo guardo las últimas 20, en memoria: se borran al cerrar Nova).")
 
     def _words(self):
         return ", ".join(w.strip().lower() for w in self.words.text().split(",") if w.strip())
@@ -1623,6 +1712,312 @@ class OptionsSection(Section):
         if ui_changed:
             self.ui_changed.emit()
         cb(True)
+
+
+class CompanionSection(Section):
+    """Conexión con el celular por la misma Wi-Fi (API HTTPS + QR de vinculación). Las casillas se guardan con «Guardar»; vincular y quitar celulares es inmediato."""
+
+    def __init__(self, engine=None):
+        super().__init__("Celular: control desde tu teléfono",
+                         "Maneja temporizadores, recordatorios y notas, pasa archivos y portapapeles y haz búsquedas desde el navegador del celular. Solo funciona "
+                         "en tu red local, con HTTPS y una clave distinta por celular (revocable). No da acceso a tu PC más allá de eso.", "teal")
+        self.engine_ref = engine
+        self._saved_on = bool(config.COMPANION)
+        from nova.companion import service as _service
+        self._service = _service
+        self._saved_service = _service.is_installed()
+        self.toggle = QCheckBox("Mientras Nova esté abierto")
+        self.toggle.setStyleSheet(CHECK_CSS)
+        self.toggle.setChecked(self._saved_on and not self._saved_service)
+        self.toggle.stateChanged.connect(lambda _: self.changed.emit())
+        self.svc = QCheckBox("Siempre activo (servicio)")
+        self.svc.setStyleSheet(CHECK_CSS)
+        self.svc.setChecked(self._saved_service)
+        self.svc.stateChanged.connect(self._svc_changed)
+        self.v.addWidget(self.toggle)
+        self.v.addWidget(self.svc)
+        self.v.addWidget(_label("«Siempre activo» deja el servidor funcionando aunque Nova esté cerrada: así ves tus temporizadores, recordatorios y notas desde el celular "
+                                "en cualquier momento (con el PC encendido).", DIM, True))
+        self.toggle.setEnabled(not self._saved_service)
+        self.pair_btn = chip("Vincular un celular", "green", 170)
+        self.pair_btn.clicked.connect(self.pair)
+        self.refresh_btn = chip("Actualizar lista", "blue", 150)
+        self.refresh_btn.clicked.connect(self.refresh_devices)
+        self.row(self.pair_btn, self.refresh_btn, stretch_first=False)
+        self.qr = QRWidget(232)
+        self.qr.hide()
+        self.v.addWidget(self.qr, 0, Qt.AlignHCenter)
+        self.pair_info = _label("", DIM, True)
+        self.v.addWidget(self.pair_info)
+        self.v.addWidget(self.status)
+        self.devs_box = QVBoxLayout()
+        self.devs_box.setSpacing(4)
+        self.v.addLayout(self.devs_box)
+        self.events = _label("", DIM, True)
+        self.v.addWidget(self.events)
+        self.hint = _label(f"Si el celular no llega a conectar, abre el puerto {config.COMPANION_PORT}: «sudo ufw allow {config.COMPANION_PORT}/tcp» "
+                           f"(ufw) o «sudo firewall-cmd --permanent --add-port={config.COMPANION_PORT}/tcp && sudo firewall-cmd --reload» (firewalld).", DIM, True)
+        self.v.addWidget(self.hint)
+        self._expires = 0.0
+        self.tick = QTimer(self)
+        self.tick.timeout.connect(self._countdown)
+        self.refresh_devices()
+
+    # ---- guardar / descartar
+    def _svc_changed(self, _):
+        on = self.svc.isChecked()
+        self.toggle.setEnabled(not on)
+        if on:
+            self.toggle.setChecked(False)  # el servicio ya cubre «mientras Nova esté abierto»
+        self.changed.emit()
+
+    def dirty(self):
+        return (self.toggle.isChecked() != (self._saved_on and not self._saved_service)) or self.svc.isChecked() != self._saved_service
+
+    def revert(self):
+        self.svc.setChecked(self._saved_service)
+        self.toggle.setChecked(self._saved_on and not self._saved_service)
+
+    def apply(self, cb):
+        want_service, on = self.svc.isChecked(), self.toggle.isChecked() and not self.svc.isChecked()
+        eng = self.engine_ref
+        envfile.set_values({"COMPANION": "1" if on else "0"})  # con el servicio, Nova no abre su propio servidor (no competir por el puerto)
+        config.COMPANION = on
+        if eng is not None:
+            ok, msg = eng.companion_enable(on)  # si hay servicio, esto no hace nada; si lo quitamos, queda apagado
+            if not ok:
+                self.toggle.setChecked(self._saved_on)
+                self.say(f"✘ {msg}", "err")
+                return cb(False)
+        self._saved_on = on or want_service
+
+        def finish(res):
+            good, text = res[1] if res[0] else (False, f"{type(res[1]).__name__}")
+            if not good:
+                self.svc.setChecked(self._saved_service)
+                self.say(f"✘ {text}", "err")
+            else:
+                self._saved_service = want_service
+                self.say("✔ " + ("Servicio instalado: el celular funciona aunque Nova esté cerrada." if want_service else
+                                 ("Conexión del celular activada." if on else "Conexión del celular desactivada.")), "ok")
+            if not (on or want_service):
+                self._hide_qr()
+            self.refresh_devices()
+            cb(good)
+        if want_service != self._saved_service:
+            run_bg(self._service.install if want_service else self._service.remove, finish)
+        else:
+            finish((True, (True, "")))
+
+    # ---- vincular
+    def _co(self):
+        co = getattr(self.engine_ref, "companion", None)
+        return co if getattr(co, "running", False) is True else None  # (tolerante: en las pruebas el motor puede ser un doble)
+
+    def pair(self):
+        from nova.companion import server
+        if not (self._co() or server.is_running(config.COMPANION_PORT)):
+            return self.say("✘ El servidor no está en marcha: marca «Mientras Nova esté abierto» o «Siempre activo», pulsa Guardar y espera un par de segundos.", "err")
+        try:
+            p = server.pairing()
+            self.qr.set_link(p["link"])
+        except Exception as e:  # noqa: BLE001 - sin el módulo qrcode, o sin red
+            return self.say(f"✘ No pude crear el QR ({type(e).__name__}: {str(e)[:60]}). Prueba: ./run.sh --pair", "err")
+        self._expires = p["expires"]
+        self.qr.show()
+        self.say("")
+        self._countdown()
+        self.tick.start(1000)
+
+    def _countdown(self):
+        left = int(self._expires - time.time())
+        if left <= 0:
+            return self._hide_qr()
+        self.pair_info.setText(f"Escanea el QR con la cámara del celular (en la misma Wi-Fi). Vale una sola vez y caduca en {left // 60}:{left % 60:02d}. "
+                               "Si el navegador avisa del certificado, es el de Nova: acéptalo.")
+        if time.time() % 4 < 1:
+            self.refresh_devices()  # cuando el celular se vincula, aparece en la lista (y el QR deja de servir)
+
+    def _hide_qr(self):
+        self.tick.stop()
+        self.qr.hide()
+        self.pair_info.setText("")
+
+    # ---- lista de celulares
+    def refresh_devices(self):
+        from nova.companion import store
+        while self.devs_box.count():
+            w = self.devs_box.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        devs = store.devices()
+        from nova.companion import server
+        co = self._co()
+        external = (not co) and server.is_running(config.COMPANION_PORT)
+        ip = server.lan_ip() or "127.0.0.1"
+        head = (f"Activo en https://{ip}:{co.port} (mientras Nova esté abierto)" if co else
+                f"Activo en https://{ip}:{config.COMPANION_PORT} (servicio: funciona aunque Nova esté cerrada)" if external else
+                "Apagado (marca una opción y guarda para activarlo)")
+        self.devs_box.addWidget(_label(head + (f" · {len(devs)} celular(es) vinculado(s)" if devs else " · ninguno vinculado todavía"), DIM, True))
+        for d in devs:
+            row = QWidget()
+            h = QHBoxLayout(row)
+            h.setContentsMargins(0, 0, 0, 0)
+            seen = time.strftime("%d/%m %H:%M", time.localtime(d["last_seen"])) if d.get("last_seen") else "sin usar"
+            h.addWidget(_label(f"📱 {d['name']} · visto {seen}", DIM, True), 1)
+            b = chip("Quitar", "red", 80)
+            b.clicked.connect(lambda _=False, did=d["id"]: self._revoke(did))
+            h.addWidget(b)
+            self.devs_box.addWidget(row)
+        ev = list(store.EVENTS)[-4:]
+        self.events.setText("\n".join(f"{time.strftime('%H:%M', time.localtime(t))}  {who}: {what}" for t, who, what in reversed(ev)))
+
+    def _revoke(self, did):
+        from nova.companion import store
+        if store.revoke(did):
+            self.say("✔ Celular quitado: ya no puede conectarse.", "ok")
+        self.refresh_devices()
+
+
+class CloudSection(Section):
+    """La nube: un buzón cifrado y gratuito en la cuenta de Cloudflare de la persona (ver nova/companion/cfsetup.py). Todo guiado, sin terminal."""
+    progress = Signal(str)
+
+    def __init__(self):
+        super().__init__("Nube: tu agenda en el celular desde cualquier red",
+                         "Mira tus recordatorios, temporizadores y notas en el celular sin estar en tu Wi-Fi ni con el PC encendido, y crea recordatorios desde allí. "
+                         "Es gratis: el buzón vive en TU cuenta de Cloudflare y todo va cifrado (ni Cloudflare puede leer tu agenda).", "mauve")
+        from nova.companion import cloud
+        self._cloud = cloud
+        self.info = _label("", DIM, True)
+        self.v.addWidget(self.info)
+        # ---- ya configurada: comprobar, actualizar, apagar
+        self.test_btn = chip("Probar", "green", 90)
+        self.test_btn.clicked.connect(self._test)
+        self.edit_btn = chip("Actualizar o cambiar claves…", "blue", 220)
+        self.edit_btn.clicked.connect(lambda: self.steps.setVisible(self.steps.isHidden()))
+        self.off_btn = chip("Apagar la nube", "red", 140)
+        self.off_btn.clicked.connect(self._off)
+        self.manage = QWidget()
+        mh = QVBoxLayout(self.manage)
+        mh.setContentsMargins(0, 0, 0, 0)
+        mh.setSpacing(7)
+        for b in (self.test_btn, self.edit_btn, self.off_btn):
+            mh.addWidget(b, 0, Qt.AlignLeft)
+        self.v.addWidget(self.manage)
+        # ---- los tres pasos
+        self.steps = QWidget()
+        sv = QVBoxLayout(self.steps)
+        sv.setContentsMargins(0, 0, 0, 0)
+        sv.setSpacing(7)
+        sv.addWidget(_label("① Entra en Cloudflare y crea tu llave. El botón la deja preparada con los permisos justos: en esa página baja y pulsa "
+                            "«Continue to summary» y «Create Token», y copia la llave que te muestra.", DIM, True))
+        self.key_btn = chip("① Crear mi llave en Cloudflare", "blue", 250)
+        self.key_btn.clicked.connect(lambda: open_url(self._cfsetup().token_url()))
+        self.signup_btn = chip("No tengo cuenta: crear una gratis", "mauve", 270)
+        self.signup_btn.clicked.connect(lambda: open_url(self._cfsetup().SIGNUP_URL))
+        sv.addWidget(self.key_btn, 0, Qt.AlignLeft)
+        sv.addWidget(self.signup_btn, 0, Qt.AlignLeft)
+        sv.addWidget(_label("② Pega aquí la llave. Se usa solo durante este paso: Nova no la guarda.", DIM, True))
+        self.key = QLineEdit()
+        self.key.setEchoMode(QLineEdit.Password)
+        self.key.setStyleSheet(INPUT_CSS)
+        self.key.setPlaceholderText("Llave de Cloudflare")
+        sv.addWidget(self.key)
+        self.account = _QComboBox()
+        self.account.hide()
+        sv.addWidget(self.account)
+        self.new_keys = QCheckBox("Cambiar también las claves")
+        self.new_keys.setStyleSheet(CHECK_CSS)
+        sv.addWidget(self.new_keys)
+        self.new_keys_help = _label("Márcalo si perdiste un celular: los demás reciben las claves nuevas solos cuando te vean en tu Wi-Fi.", DIM, True)
+        sv.addWidget(self.new_keys_help)
+        self.go_btn = chip("③ Crear mi buzón", "green", 190)
+        self.go_btn.clicked.connect(self._go)
+        sv.addWidget(self.go_btn, 0, Qt.AlignLeft)
+        self.v.addWidget(self.steps)
+        self.v.addWidget(self.status)
+        self.progress.connect(lambda m: self.say(m, "wait"))
+        self._confirm_off = False
+        self.refresh()
+
+    def _cfsetup(self):
+        from nova.companion import cfsetup
+        return cfsetup
+
+    def refresh(self):
+        on = self._cloud.configured()
+        cfg = self._cloud.load() or {}
+        self.info.setText(f"✔ Nube activa: {cfg.get('url')}\nTu celular la recibe solo la próxima vez que lo abras en tu Wi-Fi." if on else
+                          "Todavía no está configurada. Son tres pasos y unos dos minutos.")
+        self.manage.setVisible(on)
+        self.steps.setVisible(not on)
+        self.new_keys.setVisible(on)
+        self.new_keys_help.setVisible(on)
+        self.go_btn.setText("③ Actualizar mi buzón" if on else "③ Crear mi buzón")
+        self.go_btn.setFixedWidth(max(190, QFontMetrics(self.go_btn.font()).horizontalAdvance(self.go_btn.text()) + 34))
+        self._confirm_off = False
+        self.off_btn.setText("Apagar la nube")
+
+    # ---- crear / actualizar
+    def _go(self):
+        key = self.key.text().strip()
+        if not key:
+            return self.say("✘ Pega primero la llave de Cloudflare (paso ②).", "err")
+        account = self.account.currentData() if not self.account.isHidden() else None
+        new_keys = not self.new_keys.isHidden() and self.new_keys.isChecked()
+        self.go_btn.setEnabled(False)
+        self.say("Empezando…", "wait")
+        run_bg(lambda: self._cloud.setup_with_cloudflare(key, progress=self.progress.emit, account_id=account, new_keys=new_keys), self._done)
+
+    def _done(self, res):
+        from nova.companion import cfsetup
+        self.go_btn.setEnabled(True)
+        ok, val = res
+        if ok:
+            self.key.clear()  # la llave de Cloudflare ya no hace falta
+            self.account.hide()
+            self.new_keys.setChecked(False)
+            self.refresh()
+            if val["ready"]:
+                return self.say("✔ Listo. Abre la app del celular una vez en tu Wi-Fi y recibirá la nube sola. Ya puedes borrar la llave en Cloudflare.", "ok")
+            return self.say("✔ Creado. Cloudflare aún está activando la dirección (puede tardar un par de minutos): Nova subirá la agenda sola cuando conteste.", "ok")
+        if isinstance(val, cfsetup.NeedAccount):
+            self.account.clear()
+            for a in val.accounts:
+                self.account.addItem(a["name"], a["id"])
+            self.account.show()
+            return self.say("Tu llave ve varias cuentas de Cloudflare: elige en cuál va el buzón y pulsa el botón otra vez.", "wait")
+        if isinstance(val, cfsetup.SetupError):
+            return self.say(f"✘ {val}", "err")
+        self.say(f"✘ No pude terminar ({type(val).__name__}). Prueba otra vez o usa ./run.sh --cloud setup.", "err")
+
+    # ---- probar / apagar
+    def _test(self):
+        self.test_btn.setEnabled(False)
+        self.say("Comprobando el buzón…", "wait")
+        run_bg(self._cloud.remote_status, self._tested)
+
+    def _tested(self, res):
+        self.test_btn.setEnabled(True)
+        ok, st = res
+        if not ok:
+            return self.say(f"✘ {type(st).__name__}", "err")
+        if not st["reachable"]:
+            return self.say(f"✘ {st['error'] or 'El buzón no contesta.'}", "err")
+        when = time.strftime("%d/%m %H:%M", time.localtime(st["updated_at"])) if st["updated_at"] else "todavía ninguna"
+        if not st["commands_ok"]:
+            return self.say(f"⚠ El buzón contesta (última copia: {when}) pero es de una versión antigua: pulsa «Actualizar o cambiar claves…» y «Actualizar mi buzón».", "wait")
+        self.say(f"✔ El buzón contesta. Última copia que subió este PC: {when}.", "ok")
+
+    def _off(self):
+        if not self._confirm_off:  # dos pulsaciones: es lo único destructivo de esta pantalla
+            self._confirm_off = True
+            self.off_btn.setText("¿Seguro? Pulsa otra vez")
+            return
+        self._cloud.turn_off()
+        self.refresh()
+        self.say("✔ Nube apagada en este PC. Los celulares se olvidarán de ella cuando te vean en tu Wi-Fi. (El buzón sigue en tu Cloudflare; bórralo allí si quieres.)", "ok")
 
 
 class BackupSection(Section):
@@ -1842,8 +2237,8 @@ class SettingsPage(QWidget):
 
         self.options = OptionsSection()
         self.updates = UpdatesSection()
-        self.sections = [KeySection(), ProviderSection(), MicSection(), WakeSection(), VoiceSection(engine), CitySection(), MusicSection(), AgendaSection(),
-                         TriggersSection(), PhoneSection(), BackupSection(), self.updates, self.options]
+        self.sections = [KeySection(), ProviderSection(), MicSection(), WakeSection(engine), VoiceSection(engine), CitySection(), MusicSection(), AgendaSection(),
+                         TriggersSection(), PhoneSection(), CompanionSection(engine), CloudSection(), BackupSection(), self.updates, self.options]
         s = self.sections
         self.cats = [
             Cat("claves", "Claves y modelos", "lock", "blue", "Tus claves gratuitas (Groq, Gemini) y cuál responde primero.", [s[0], s[1]],
@@ -1856,11 +2251,11 @@ class SettingsPage(QWidget):
                 "musica reproductor spotify player canciones cancion", self._st_music),
             Cat("auto", "Automatización", "bolt", "yellow", "Rutinas que se lanzan solas cuando pasa algo (hora, wifi, cargador…).", [s[8]],
                 "automatizacion disparadores rutinas triggers eventos wifi cargador monitor hora", self._st_auto),
-            Cat("celular", "Avisos al celular", "send", "green", "Notificaciones a tu móvil con ntfy.", [s[9]],
-                "celular telefono movil avisos notificaciones ntfy recordatorios temporizadores", self._st_phone),
-            Cat("update", "Actualizaciones", "sparkle", "peach", "Buscar e instalar versiones nuevas de Nova desde GitHub.", [s[11]],
+            Cat("celular", "Avisos al celular", "send", "green", "Notificaciones a tu móvil con ntfy, control por tu Wi-Fi y tu agenda en la nube.", [s[9], s[10], s[11]],
+                "celular telefono movil avisos notificaciones ntfy recordatorios temporizadores qr vincular app wifi archivos portapapeles companion nube cloudflare buzon sincronizar agenda", self._st_phone),
+            Cat("update", "Actualizaciones", "sparkle", "peach", "Buscar e instalar versiones nuevas de Nova desde GitHub.", [s[13]],
                 "actualizaciones actualizar version github git novedades", self._st_update),
-            Cat("opciones", "Ventana y opciones", "sliders", "blue", "Modo mini, interrupciones, vigilancias, ícono, avisos al terminar y copia de seguridad.", [s[12], s[10]],
+            Cat("opciones", "Ventana y opciones", "sliders", "blue", "Modo mini, interrupciones, vigilancias, ícono, avisos al terminar y copia de seguridad.", [s[14], s[12]],
                 "ventana mini opciones icono diagnostico interrumpir vigilancias barra ding algo mas terminar copia seguridad exportar importar respaldo backup", self._st_options),
         ]
         for sec in s:
@@ -2025,7 +2420,8 @@ class SettingsPage(QWidget):
 
     @staticmethod
     def _st_phone():
-        return ("Conectado", "ok") if phone.configured() else ("Sin configurar", "dim")
+        from nova.companion import cloud
+        return ("Conectado", "ok") if (phone.configured() or cloud.configured()) else ("Sin configurar", "dim")
 
     def _st_update(self):
         info = getattr(self.updates, "info", None)

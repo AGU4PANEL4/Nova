@@ -1,0 +1,23 @@
+{
+  "name": "nova-cloud",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Buzón cifrado y gratuito (Cloudflare Workers + D1) para sincronizar Nova con el celular desde cualquier red.",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  },
+  "cloudflare": {
+    "bindings": {
+      "NOVA_TOKEN": {
+        "description": "Pega aquí el token que te dio Nova (comando «./run.sh --cloud-init»). Mínimo 32 caracteres."
+      },
+      "DB": {
+        "description": "Base de datos D1 donde se guarda el bloque cifrado. Déjala con el nombre por defecto."
+      }
+    }
+  }
+}
