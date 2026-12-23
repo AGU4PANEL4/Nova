@@ -266,5 +266,23 @@ class Version(unittest.TestCase):
         self.assertLess(code("v1.0.99"), code("v1.1.0"))
 
 
+class Workflow(unittest.TestCase):
+    def test_solo_las_versiones_beta_son_pre_version(self):
+        """Fallo real: con `contains(github.ref_name, '-')` TODAS las etiquetas app-vX.Y.Z salían como pre-versión (por el guion de «app-v») y la app las ignora."""
+        wf = Path(__file__).resolve().parent.parent.parent / ".github" / "workflows" / "app-release.yml"
+        if not wf.exists():
+            self.skipTest("el flujo de GitHub no está en esta ubicación")
+        lines = [ln for ln in wf.read_text(encoding="utf-8").splitlines() if ln.strip().startswith("prerelease:")]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("steps.ver.outputs.version", lines[0])
+        self.assertNotIn("ref_name", lines[0])
+        # y con esa condición (contiene guion la VERSIÓN, no la etiqueta): 1.0.1 → final, 1.1.0-beta.1 → pre-versión
+        def pre(tag):
+            return "-" in tag.removeprefix("app-v")
+        self.assertFalse(pre("app-v1.0.1"))
+        self.assertTrue(pre("app-v1.1.0-beta.1"))
+        self.assertTrue("-" in "app-v1.0.1")  # (lo que fallaba: la etiqueta entera sí lleva guion)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

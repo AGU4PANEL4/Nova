@@ -71,7 +71,19 @@ También sirve [Obtainium](https://obtainium.imranr.dev/) (app gratuita): apunt�
 
 ## Si algo falla
 
+- **`429 Too Many Requests` al descargar de Maven/Gradle**: es un límite pasajero de los servidores de descarga con las direcciones de GitHub. No es tu código. El flujo ya reintenta solo hasta 4 veces y guarda en caché lo descargado; si aun así falla, espera 10-15 minutos y repítelo: `gh run rerun ID --failed`.
 - **«Faltan los secretos de firma»**: repite el paso 2 (los tres secretos, con esos nombres exactos).
+- **«keystore password was incorrect»** o **«Los secretos de firma no cuadran»**: la contraseña (o el alias, o la llave) guardados en GitHub no son los de tu `nova-release.jks`. Se arregla guardando los tres otra vez, **desde los mismos archivos y desde `nova_phone/`**:
+  ```bash
+  cd ~/Proyectos/asistente/nova_phone
+  PW=$(grep '^storePassword=' android/key.properties | cut -d= -f2-)
+  keytool -list -keystore android/app/nova-release.jks -storepass "$PW" -alias nova | head -3   # debe mostrar la entrada «nova»
+  printf '%s' "$PW" | gh secret set ANDROID_KEYSTORE_PASSWORD
+  base64 -w0 android/app/nova-release.jks | gh secret set ANDROID_KEYSTORE_BASE64
+  printf '%s' nova | gh secret set ANDROID_KEY_ALIAS
+  gh run list -L 3                      # y luego:  gh run rerun ID_DE_LA_FALLIDA --failed
+  ```
+  (Si el `keytool` de arriba falla en tu PC, el problema está en tus archivos locales, no en GitHub.)
 - **«El APK salió firmado con la llave de depuración»**: falta subir el cambio de `build.gradle` (`git add -A && git commit && git push`) antes de etiquetar.
 - **Falla la compilación por una plataforma de Android**: en `tools/prepare_android.py` se usa `compileSdk 37`; GitHub la descarga sola, pero si hay un error de licencias o de versión, pásame el mensaje.
 - **La app no avisa de la versión nueva**: solo avisa si la versión instalada salió de GitHub (las compilaciones con `flutter run` la tienen apagada), la release no es borrador ni pre-versión, la etiqueta empieza por `app-v` y el repositorio es público.

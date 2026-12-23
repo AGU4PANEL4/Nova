@@ -60,6 +60,16 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Comprobar que la llave de firma se abre (antes de gastar 5 minutos compilando)
+        env:
+          PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          AL: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if ! keytool -list -keystore android/app/nova-release.jks -storepass "$PW" -alias "$AL" > /dev/null 2>&1; then
+            echo "::error::Los secretos de firma no cuadran: con esa contraseña y ese alias no se abre la llave (ANDROID_KEYSTORE_BASE64). Vuelve a guardar los TRES secretos desde los mismos archivos: nova_phone/RELEASES.md, «Si algo falla»."
+            exit 1
+          fi
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -74,16 +84,34 @@ jobs:
           dart run tool/updater_test.dart
           python3 tool/test_tools.py
 
+      - name: Caché de Gradle (menos descargas, menos errores 429)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('nova_phone/android/**/*.gradle*', 'nova_phone/android/gradle/wrapper/gradle-wrapper.properties', 'nova_phone/pubspec.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: Compilar el APK
         env:
           VERSION: ${{ steps.ver.outputs.version }}
           CODE: ${{ steps.ver.outputs.code }}
           REPO: ${{ github.repository }}
         run: |
-          flutter build apk --release \
-            --build-name="$VERSION" --build-number="$CODE" \
-            --dart-define=APP_VERSION="$VERSION" --dart-define=GITHUB_REPO="$REPO" \
-            --dart-define=RELEASE_TAG_PREFIX=app-v
+          # Maven Central a veces responde «429 demasiadas peticiones» a los servidores de GitHub (comparten direcciones): se espera y se repite.
+          for attempt in 1 2 3 4; do
+            if flutter build apk --release \
+                --build-name="$VERSION" --build-number="$CODE" \
+                --dart-define=APP_VERSION="$VERSION" --dart-define=GITHUB_REPO="$REPO" \
+                --dart-define=RELEASE_TAG_PREFIX=app-v; then
+              exit 0
+            fi
+            echo "::warning::La compilación falló en el intento $attempt de 4 (si es un 429 de Maven, es pasajero): espero y repito."
+            sleep $(( attempt * 90 ))
+          done
+          echo "::error::La compilación falló 4 veces seguidas. Mira el primer error del log."
+          exit 1
 
       - name: Comprobar que está firmado con TU llave (no con la de depuración)
         run: |
@@ -114,6 +142,6 @@ jobs:
             nova_phone/nova-${{ steps.ver.outputs.version }}.apk
             nova_phone/nova-${{ steps.ver.outputs.version }}.apk.sha256
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(steps.ver.outputs.version, '-') }} # (la VERSIÓN con guion = beta; el «app-» del nombre de la etiqueta no cuenta)
           make_latest: "false" # «Latest» del repositorio no debe ser un APK
           fail_on_unmatched_files: true
