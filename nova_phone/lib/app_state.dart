@@ -1,4 +1,5 @@
 // El estado de la app: a qué Nova está vinculada, su última agenda y si hay conexión ahora.
+import 'core/file_notices.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -121,6 +122,7 @@ class AppState extends ChangeNotifier {
       }
       syncedAt = DateTime.now();
       online = true;
+      unawaited(checkNewFiles(client));
       fromCloud = false;
       error = null;
       cloud = await refreshCloudConfig(client, _store, cloud); // como mucho cada 6 h

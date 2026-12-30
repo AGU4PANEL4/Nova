@@ -1,3 +1,4 @@
+import 'cloud_files.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
@@ -147,6 +148,7 @@ class _FilesTabState extends State<FilesTab> {
                 ),
               ),
             ),
+          CloudFiles(state: widget.state),
           const SectionTitle('Del PC al celular'),
           if (_loaded && _files.isEmpty)
             const EmptyNote(

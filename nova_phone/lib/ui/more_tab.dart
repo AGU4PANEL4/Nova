@@ -1,3 +1,4 @@
+import '../core/apk_installer.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -211,6 +212,58 @@ class _MoreTabState extends State<MoreTab> {
   }
 }
 
+class _InstallButton extends StatefulWidget {
+  const _InstallButton({required this.info, required this.browser});
+  final UpdateInfo info;
+  final VoidCallback browser; // plan B: la descarga por el navegador, como antes
+  @override
+  State<_InstallButton> createState() => _InstallButtonState();
+}
+
+class _InstallButtonState extends State<_InstallButton> {
+  bool _busy = false;
+  double? _progress;
+  String? _error;
+
+  Future<void> _install() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+      _progress = null;
+    });
+    final error = await downloadAndInstall(widget.info, (p) {
+      if (mounted) setState(() => _progress = p);
+    });
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _error = error;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_busy)
+          SizedBox(width: 220, child: LinearProgressIndicator(value: _progress))
+        else
+          FilledButton.icon(
+            onPressed: _install,
+            icon: const Icon(Icons.system_update),
+            label: Text('Actualizar a ${widget.info.version}'),
+          ),
+        if (_error != null) ...[
+          Text(_error!),
+          TextButton(onPressed: widget.browser, child: const Text('Descargar con el navegador')),
+        ],
+      ],
+    );
+  }
+}
+
 /// «Nova 1.2.0»: si hay una versión nueva en GitHub, la ofrece (Android descarga el APK y el usuario pulsa «Instalar»).
 class _VersionCard extends StatelessWidget {
   const _VersionCard({required this.state});
@@ -273,21 +326,13 @@ class _VersionCard extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: FilledButton.icon(
-                  onPressed: () => _download(context, u),
-                  icon: const Icon(Icons.download),
-                  label: Text(
-                    u.sizeBytes > 0
-                        ? 'Descargar ${u.version} (${(u.sizeBytes / 1048576).toStringAsFixed(0)} MB)'
-                        : 'Descargar ${u.version}',
-                  ),
-                ),
+                child: _InstallButton(info: u, browser: () => _download(context, u)),
               ),
             ),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 4, 16, 14),
               child: Text(
-                'Al terminar la descarga, ábrela y pulsa «Instalar». La primera vez Android puede pedirte permiso para instalar desde el navegador. Tus datos y la vinculación con Nova se conservan.',
+                'Cuando termine la descarga, pulsa «Instalar». La primera vez Android puede pedirte permiso para que Nova instale apps. Tus datos y la vinculación se conservan.',
                 style: TextStyle(fontSize: 12),
               ),
             ),

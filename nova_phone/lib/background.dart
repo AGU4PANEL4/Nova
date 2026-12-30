@@ -1,6 +1,7 @@
 // Sincronización en segundo plano: cada ~15 min (el mínimo que permite Android) el celular le pregunta a Nova si cambió algo
 // y reprograma sus alarmas, SIN abrir la app. Con el PC encendido y el celular en la misma Wi-Fi habla con Nova; si no hay
 // conexión con Nova, usa la copia de la nube (si el PC la configuró); y si tampoco hay, se queda la última copia y las alarmas ya programadas.
+import 'core/file_notices.dart';
 import 'dart:ui' show DartPluginRegistrant;
 
 import 'package:workmanager/workmanager.dart';
@@ -52,6 +53,7 @@ Future<void> runBackgroundSync() async {
       query: {'days': '30', if (rev.isNotEmpty) 'since': rev},
     );
     reached = true;
+    await checkNewFiles(client);
     if (r['unchanged'] != true) {
       data = r;
       await store.saveSnapshot(r, DateTime.now());

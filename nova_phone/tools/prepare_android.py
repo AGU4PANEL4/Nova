@@ -13,6 +13,7 @@ COMPILE_SDK = 37
 DESUGAR = "com.android.tools:desugar_jdk_libs:2.1.4"
 
 PERMISSIONS = [
+    '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>',
     '<uses-permission android:name="android.permission.INTERNET"/>',
     '<uses-permission android:name="android.permission.CAMERA"/>',
     '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>',
