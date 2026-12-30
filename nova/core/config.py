@@ -87,6 +87,8 @@ SNOOZE_MINUTES = max(1, int(env("SNOOZE_MINUTES", "10")))  # lo que dura «Pospo
 COMPANION = env("COMPANION", "0") == "1"  # conexión con el celular por la misma Wi-Fi (HTTPS + QR): apagada hasta que la actives en Ajustes
 COMPANION_PORT = int(env("COMPANION_PORT", "8731"))
 COMPANION_CLIPBOARD = env("COMPANION_CLIPBOARD", "1") == "1"  # el celular puede enviar texto al portapapeles del PC y pedir el actual
+_ON_RECEIVE = env("COMPANION_ON_RECEIVE", "aviso").strip().lower()
+COMPANION_ON_RECEIVE = _ON_RECEIVE if _ON_RECEIVE in ("aviso", "abrir", "carpeta", "nada") else "aviso"  # qué hacer cuando el celular te manda un archivo
 COMPANION_MAX_MB = max(1, int(env("COMPANION_MAX_MB", "200")))  # tamaño máximo de un archivo que sube el celular
 COMPANION_PAIR_MINUTES = max(1, int(env("COMPANION_PAIR_MINUTES", "3")))  # lo que vale un código de vinculación (QR)
 COMPANION_TAILSCALE = env("COMPANION_TAILSCALE", "1") == "1"  # aceptar también las direcciones de Tailscale (100.64.0.0/10) para usarlo fuera de casa

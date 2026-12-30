@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QRectF, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QKeySequence, QLinearGradient, QPainter, QPen, QShortcut
-from PySide6.QtWidgets import QCheckBox, QComboBox as _QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLineEdit, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox as _QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QStackedWidget, QVBoxLayout, QWidget
 
 from nova.core import appctl
 from nova.core import config
@@ -21,6 +21,8 @@ from nova.core import envfile
 from nova.features import agenda
 from nova.core import keycheck
 from nova.ai import llm
+from nova.ui.hubs import SegmentBar
+from nova.ui import sides
 from nova.notify import ntfylocal
 from nova.features import routines
 from nova.features import triggers
@@ -43,6 +45,7 @@ class QComboBox(_QComboBox):
 
     def __init__(self, *a):
         super().__init__(*a)
+        self.setStyleSheet(COMBO_CSS)  # todos con el mismo aspecto, sin depender de que cada pantalla se acuerde
         self.setFocusPolicy(Qt.StrongFocus)  # no coge el foco solo por pasar la rueda por encima
         # el ancho NO depende de la opción más larga (si no, un texto largo ensanchaba la página más que la ventana y se cortaba por la derecha)
         self.setSizeAdjustPolicy(_QComboBox.AdjustToMinimumContentsLengthWithIcon)
@@ -1604,6 +1607,13 @@ class OptionsSection(Section):
             cb.toggled.connect(lambda _on: self.changed.emit())
             self.v.addWidget(cb)
             self.boxes[key] = cb
+        self.v.addWidget(_label("Adornos a los lados (con la ventana ancha). Se aplica al momento:", DIM, True))
+        self.sides = QComboBox()
+        for key, text in sides.DESIGNS:
+            self.sides.addItem(text, key)
+        self.sides.setCurrentIndex(max(0, self.sides.findData(uiprefs.get("sides", sides.DEFAULT))))
+        self.sides.activated.connect(self._sides_changed)
+        self.v.addWidget(self.sides)
         self.diag = chip("Copiar diagnóstico del modo mini", "blue", 210)
         self.diag.clicked.connect(self._diag)
         self.v.addWidget(self.diag)
@@ -1630,6 +1640,10 @@ class OptionsSection(Section):
         self._select_follow()
         self.follow.activated.connect(lambda _: self.changed.emit())
         self.v.addWidget(self.follow)
+
+    def _sides_changed(self, _index):
+        uiprefs.set(sides=self.sides.currentData())
+        self.ui_changed.emit()
 
     def _diag(self):
         """Copia al portapapeles lo que Hyprland ve y el registro del modo mini, para pegarlo en el chat si falla."""
@@ -1714,6 +1728,43 @@ class OptionsSection(Section):
         cb(True)
 
 
+class _DropZone(QLabel):
+    """Un recuadro al que se arrastran archivos desde el gestor de archivos. Emite `dropped(lista de rutas)`."""
+    dropped = Signal(list)
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.setAcceptDrops(True)
+        self.setAlignment(Qt.AlignCenter)
+        self.setWordWrap(True)
+        self.setMinimumHeight(70)
+        self._paint(False)
+
+    def _paint(self, hot):
+        edge = C["blue"] if hot else "rgba(180,190,254,0.35)"
+        bg = "rgba(137,180,250,0.14)" if hot else "rgba(49,50,68,0.55)"
+        self.setStyleSheet(f"QLabel{{border:2px dashed {edge};border-radius:14px;background:{bg};color:{C['sub']};font-size:10pt;padding:10px;}}")
+
+    @staticmethod
+    def _paths(mime):
+        return [u.toLocalFile() for u in mime.urls() if u.isLocalFile()] if mime.hasUrls() else []
+
+    def dragEnterEvent(self, e):
+        if self._paths(e.mimeData()):
+            e.acceptProposedAction()
+            self._paint(True)
+
+    def dragLeaveEvent(self, e):
+        self._paint(False)
+
+    def dropEvent(self, e):
+        self._paint(False)
+        paths = self._paths(e.mimeData())
+        if paths:
+            e.acceptProposedAction()
+            self.dropped.emit(paths)
+
+
 class CompanionSection(Section):
     """Conexión con el celular por la misma Wi-Fi (API HTTPS + QR de vinculación). Las casillas se guardan con «Guardar»; vincular y quitar celulares es inmediato."""
 
@@ -1726,6 +1777,16 @@ class CompanionSection(Section):
         from nova.companion import service as _service
         self._service = _service
         self._saved_service = _service.is_installed()
+        outer = self.v
+        self.parts = {}
+
+        def part(name):  # lo que sigue se añade a esta pestaña (self.row usa self.v)
+            box = self.parts[name] = QWidget()
+            self.v = QVBoxLayout(box)
+            self.v.setContentsMargins(0, 0, 0, 0)
+            self.v.setSpacing(7)
+            outer.addWidget(box)
+        part("link")
         self.toggle = QCheckBox("Mientras Nova esté abierto")
         self.toggle.setStyleSheet(CHECK_CSS)
         self.toggle.setChecked(self._saved_on and not self._saved_service)
@@ -1743,13 +1804,38 @@ class CompanionSection(Section):
         self.pair_btn.clicked.connect(self.pair)
         self.refresh_btn = chip("Actualizar lista", "blue", 150)
         self.refresh_btn.clicked.connect(self.refresh_devices)
-        self.row(self.pair_btn, self.refresh_btn, stretch_first=False)
+        self.app_btn = chip("Descargar la app", "blue", 100)
+        self.app_btn.clicked.connect(self.show_app_qr)
+        self.refresh_btn.setText("Actualizar")
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        for btn in (self.pair_btn, self.app_btn, self.refresh_btn):
+            btn.setMinimumWidth(100)
+            btn.setMaximumWidth(16777215)
+            buttons.addWidget(btn, 1)  # a lo ancho de la columna, del mismo tamaño que el selector de abajo
+        self.v.addLayout(buttons)
+        self.app_qr = QRWidget(232)
+        self.app_qr.hide()
+        self.v.addWidget(self.app_qr, 0, Qt.AlignHCenter)
+        self.app_info = _label("", DIM, True)
+        self.app_info.hide()
+        self.v.addWidget(self.app_info)
         self.qr = QRWidget(232)
         self.qr.hide()
         self.v.addWidget(self.qr, 0, Qt.AlignHCenter)
         self.pair_info = _label("", DIM, True)
         self.v.addWidget(self.pair_info)
+        self.v.addWidget(_label("Cuando el celular me mande un archivo:", DIM, True))
+        self.on_receive = QComboBox()
+        for text, key in (("Avisarme con una notificación (con botón «Abrir»)", "aviso"), ("Abrir el archivo directamente", "abrir"),
+                          ("Abrir su carpeta", "carpeta"), ("No hacer nada", "nada")):
+            self.on_receive.addItem(text, key)
+        self.on_receive.setCurrentIndex(max(0, self.on_receive.findData(config.COMPANION_ON_RECEIVE)))
+        self.on_receive.activated.connect(self._on_receive_changed)  # (se aplica al momento, como vincular un celular)
+        self.v.addWidget(self.on_receive)
+        self.v = outer
         self.v.addWidget(self.status)
+        self.v = self.parts["link"].layout()
         self.devs_box = QVBoxLayout()
         self.devs_box.setSpacing(4)
         self.v.addLayout(self.devs_box)
@@ -1758,6 +1844,8 @@ class CompanionSection(Section):
         self.hint = _label(f"Si el celular no llega a conectar, abre el puerto {config.COMPANION_PORT}: «sudo ufw allow {config.COMPANION_PORT}/tcp» "
                            f"(ufw) o «sudo firewall-cmd --permanent --add-port={config.COMPANION_PORT}/tcp && sudo firewall-cmd --reload» (firewalld).", DIM, True)
         self.v.addWidget(self.hint)
+        self.v = outer
+        self.show_part("link")
         self._expires = 0.0
         self.tick = QTimer(self)
         self.tick.timeout.connect(self._countdown)
@@ -1809,6 +1897,38 @@ class CompanionSection(Section):
         else:
             finish((True, (True, "")))
 
+    # ---- archivos
+    def _pick_files(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Archivos para el celular")
+        if paths:
+            self.send_files(paths)
+
+    def send_files(self, paths):
+        from nova.companion import cli, server
+        self.say("Enviando…", "wait")
+        running = bool(self._co() or server.is_running(config.COMPANION_PORT) or self._saved_service)
+
+        def done(res):
+            if not res[0]:
+                return self.say(f"✘ No pude enviarlo ({type(res[1]).__name__}).", "err")
+            ok, bad = res[1]
+            names = ", ".join(d.name for d in ok[:3]) + (f" y {len(ok) - 3} más" if len(ok) > 3 else "")
+            if ok and not bad:
+                text = f"✔ Enviado al celular: {names}. Aparece solo en la app (pestaña Archivos)."
+                if not running:
+                    return self.say(text + " ⚠ El servidor del celular está apagado: actívalo arriba y pulsa Guardar para que pueda bajarlo.", "wait")
+                return self.say(text, "ok")
+            if ok:
+                return self.say(f"✔ Enviado: {names}. ✘ {bad[0]}", "wait")
+            self.say(f"✘ {bad[0]}", "err")
+        run_bg(lambda: cli.send_files(paths), done)
+
+    def _on_receive_changed(self, _):
+        key = self.on_receive.currentData()
+        envfile.set_values({"COMPANION_ON_RECEIVE": key})
+        config.COMPANION_ON_RECEIVE = key
+        self.say("✔ Hecho.", "ok")
+
     # ---- vincular
     def _co(self):
         co = getattr(self.engine_ref, "companion", None)
@@ -1820,6 +1940,8 @@ class CompanionSection(Section):
             return self.say("✘ El servidor no está en marcha: marca «Mientras Nova esté abierto» o «Siempre activo», pulsa Guardar y espera un par de segundos.", "err")
         try:
             p = server.pairing()
+            self.app_qr.hide()
+            self.app_info.hide()
             self.qr.set_link(p["link"])
         except Exception as e:  # noqa: BLE001 - sin el módulo qrcode, o sin red
             return self.say(f"✘ No pude crear el QR ({type(e).__name__}: {str(e)[:60]}). Prueba: ./run.sh --pair", "err")
@@ -1871,6 +1993,34 @@ class CompanionSection(Section):
             self.devs_box.addWidget(row)
         ev = list(store.EVENTS)[-4:]
         self.events.setText("\n".join(f"{time.strftime('%H:%M', time.localtime(t))}  {who}: {what}" for t, who, what in reversed(ev)))
+
+    def show_part(self, name):
+        for key, box in self.parts.items():
+            box.setVisible(key == name)
+
+    def show_app_qr(self):
+        """Muestra (u oculta) el QR con la descarga de la última app publicada en GitHub."""
+        if not self.app_info.isHidden():
+            self.app_qr.hide()
+            self.app_info.hide()
+            return
+        from nova.companion import appdownload
+        self._hide_qr()
+        self.pair_info.setText("")
+        self.app_info.setText("Buscando la última versión…")
+        self.app_info.show()
+
+        def done(res):
+            self.app_btn.setEnabled(True)
+            if not res[0]:
+                self.app_info.setText("✘ No pude preparar el enlace.")
+                return
+            link, text = res[1]
+            self.app_qr.set_link(link)
+            self.app_qr.show()
+            self.app_info.setText(text)
+        self.app_btn.setEnabled(False)
+        run_bg(appdownload.latest, done)
 
     def _revoke(self, did):
         from nova.companion import store
@@ -1924,7 +2074,7 @@ class CloudSection(Section):
         self.key.setStyleSheet(INPUT_CSS)
         self.key.setPlaceholderText("Llave de Cloudflare")
         sv.addWidget(self.key)
-        self.account = _QComboBox()
+        self.account = QComboBox()
         self.account.hide()
         sv.addWidget(self.account)
         self.new_keys = QCheckBox("Cambiar también las claves")
@@ -2295,6 +2445,8 @@ class SettingsPage(QWidget):
             box.insertWidget(0, _label(cat.blurb, DIM, True))
             for i, sec in enumerate(cat.sections, 1):
                 box.insertWidget(i, sec)
+            if cat.key == "celular":
+                self._phone_tabs(box, *cat.sections)
             self.stack.addWidget(area)
             self.pages[cat.key] = area
         self.tabs = {}
@@ -2316,6 +2468,21 @@ class SettingsPage(QWidget):
         self.leave_bar.save.clicked.connect(self._leave_save)
         self.leave_bar.discard.clicked.connect(self._leave_discard)
         self.leave_bar.stay.clicked.connect(self._leave_stay)
+
+    def _phone_tabs(self, box, ntfy, wifi, cloud):
+        """El tema del celular en pestañas: solo se ve lo que elijas, en vez de una columna larguísima."""
+        views = (("send", "Vincular", wifi, "link"), ("bolt", "Avisos", ntfy, None), ("globe", "Nube", cloud, None))
+        self.phone_bar = SegmentBar([(icon, name, sec) for icon, name, sec, _ in views])
+
+        def show(i):
+            _, _, chosen, part = views[i]
+            for sec in (ntfy, wifi, cloud):
+                sec.setVisible(sec is chosen)
+            if part:
+                wifi.show_part(part)
+        self.phone_bar.changed.connect(show)
+        box.insertWidget(1, self.phone_bar)
+        show(0)
 
     # ---- navegación
     @property

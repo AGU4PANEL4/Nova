@@ -4,6 +4,8 @@ aparecen una tras otra; la que tocas se ilumina, y al soltar se confirma con un 
 las baldosas, o sobre «Más opciones», se abre la ventana de Convertir con el archivo ya puesto. Con contraseña no se convierte aquí (no se pide en ningún
 sitio que no sea la ventana).
 
+Arriba del todo hay siempre una baldosa «Enviar al celular» (vale para cualquier archivo, también los que no se convierten).
+
 Todo se calcula en tu equipo y no se lee más que el tipo y el tamaño del archivo (y si pide contraseña, para avisar).
 """
 from dataclasses import dataclass
@@ -16,7 +18,7 @@ from PySide6.QtGui import QBrush, QFont, QFontMetrics, QLinearGradient, QPainter
 from PySide6.QtWidgets import QWidget
 
 from nova.system import convert
-from nova.ui.convert_style import draw_badge, draw_tile
+from nova.ui.convert_style import PHONE, draw_badge, draw_tile
 from nova.ui.ui_kit import font, qc
 
 MAX_FILES = 12
@@ -53,12 +55,13 @@ def _ease(x):
 
 class DropZone(QWidget):
     convert_requested = Signal(list, str, bool)   # rutas, formato, unir imágenes en un PDF
+    send_requested = Signal(list)                 # rutas → mandarlas al celular
     open_requested = Signal(list, str)            # rutas, formato (o "") → abrir la ventana de Convertir
     CONFIRM = 0.34                                # segundos que dura el destello de confirmar antes de irse
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.paths, self.chips, self.hover, self.protected, self.note = [], [], -1, False, ""
+        self.paths, self.all_paths, self.chips, self.hover, self.protected, self.note = [], [], [], -1, False, ""
         self.title, self.subtitle = "", ""
         self.panel = QRectF()
         self.hv = []
@@ -79,8 +82,9 @@ class DropZone(QWidget):
         if self.isVisible() and paths == self.paths and self.confirm is None:
             return True
         supported = [p for p in paths if convert.kind_of(p)]
-        self.paths = supported
+        self.paths, self.all_paths = supported, list(paths)
         self.chips, self.hover, self.protected, self.note, self.confirm = [], -1, False, "", None
+        self.chips.append(Chip("📱 Enviar al celular" if len(paths) == 1 else f"📱 Enviar al celular ({len(paths)} archivos)", PHONE))
         if not supported:
             names = ", ".join(Path(p).name for p in paths[:2])
             self.title, self.subtitle = "No sé convertir esto", names or "archivo no compatible"
@@ -105,7 +109,8 @@ class DropZone(QWidget):
         for t in targets:
             self.chips.append(Chip("🔓 Quitar contraseña" if t == convert.UNLOCK else convert.SHORT.get(t, t.upper()), t))
         if len(supported) > 1 and kinds == {"imagen"} and "pdf" in targets and not self.protected:
-            self.chips.insert(1 if self.chips and self.chips[0].fmt == "pdf" else 0, Chip("PDF único", "pdf", True))
+            at = 1  # (el 0 es siempre «Enviar al celular»)
+            self.chips.insert(at + (1 if len(self.chips) > at and self.chips[at].fmt == "pdf" else 0), Chip("PDF único", "pdf", True))
         if not targets:
             self.note = "Estos archivos no comparten ningún formato: conviértelos por separado"
         self.chips.append(Chip("⚙ Más opciones", None))
@@ -141,13 +146,14 @@ class DropZone(QWidget):
         pw, pad, gap = min(W - 24, 420), 16, 9
         cols = 3 if pw >= 300 else 2
         header_h, tile_h = (58 if compact else 68), (60 if compact else 72)
-        normal = [c for c in self.chips if c.fmt not in (None, convert.UNLOCK)]
+        phone = [c for c in self.chips if c.fmt == PHONE]
+        normal = [c for c in self.chips if c.fmt not in (None, convert.UNLOCK, PHONE)]
         unlock = [c for c in self.chips if c.fmt == convert.UNLOCK]
         action = [c for c in self.chips if c.fmt is None]
         rows = -(-len(normal) // cols) if normal else 0
 
         def total(th):
-            h = pad + header_h + 10 + (22 if normal or unlock else 0)
+            h = pad + header_h + 10 + (22 if normal or unlock else 0) + ((44 + gap) if phone else 0)
             if unlock:
                 h += 40 + gap
             if rows:
@@ -161,10 +167,13 @@ class DropZone(QWidget):
         self.panel = QRectF(px, py, pw, ph)
         self.header = QRectF(px + pad, py + pad, pw - 2 * pad, header_h)
         y = py + pad + header_h + 10
+        inner = pw - 2 * pad
+        for c in phone:  # «Enviar al celular»: arriba del todo, antes de los formatos
+            c.rect = QRectF(px + pad, y, inner, 44)
+            y += 44 + gap
         self.label_y = y
         if normal or unlock:
             y += 22
-        inner = pw - 2 * pad
         for c in unlock:
             c.rect = QRectF(px + pad, y, inner, 40)
             y += 40 + gap
@@ -204,7 +213,7 @@ class DropZone(QWidget):
             f = font(8, QFont.Bold)
             f.setLetterSpacing(QFont.AbsoluteSpacing, 1.2)
             p.setFont(f)
-            if any(c.fmt is not None for c in self.chips):
+            if any(c.fmt not in (None, PHONE) for c in self.chips):
                 p.drawText(QRectF(self.panel.left() + 18, self.label_y + dy, self.panel.width() - 36, 18), Qt.AlignLeft | Qt.AlignVCenter, "SUELTA SOBRE UN FORMATO")
         for i, c in enumerate(self.chips):
             if c.rect is None:
@@ -220,7 +229,7 @@ class DropZone(QWidget):
             r = c.rect.translated(0, (1 - local) * 14 + dy)
             if selected:
                 r = r.adjusted(-2 * conf, -2 * conf, 2 * conf, 2 * conf)
-            draw_tile(p, r, c.fmt, c.label, 1.0 if selected else hover, selected, alpha, action=c.fmt is None, wide=c.fmt == convert.UNLOCK)
+            draw_tile(p, r, c.fmt, c.label, 1.0 if selected else hover, selected, alpha, action=c.fmt is None, wide=c.fmt in (convert.UNLOCK, PHONE))
             if selected:
                 self._ring(p, r.center(), conf)
         p.end()
@@ -305,6 +314,11 @@ class DropZone(QWidget):
         """Se soltó en `pos`. Con una baldosa: destello de confirmación y se avisa al momento (la conversión ya empieza); si no, se abre la ventana."""
         k = self.chip_at(pos)
         paths, chip = list(self.paths), self.chips[k] if k >= 0 else None
+        if chip is not None and chip.fmt == PHONE:  # mandar al celular: sirve para cualquier archivo, también los que no se convierten
+            self.hide_timer.stop()
+            self.confirm = (k, self._t())
+            self.send_requested.emit(list(self.all_paths))
+            return
         if not paths:
             self.cancel()
             return

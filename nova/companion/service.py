@@ -91,6 +91,8 @@ def status_text():
 # ───────────────────────── lo que corre dentro del servicio ─────────────────────────
 def _desktop_notify(text, path=None):
     print(text, flush=True)
+    if path is not None:  # un archivo recibido ya lo avisa files.announce (con botones, o lo abre, según COMPANION_ON_RECEIVE)
+        return
     if shutil.which("notify-send"):
         try:
             subprocess.Popen(["notify-send", "-a", "Nova", text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

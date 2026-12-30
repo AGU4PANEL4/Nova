@@ -3,9 +3,13 @@
   ./run.sh --pair                 un QR nuevo para vincular un celular (Nova, o --companion, tiene que estar en marcha)
   ./run.sh --devices              los celulares vinculados
   ./run.sh --revoke ID            quita uno (ya no podrá conectarse)
-  ./run.sh --send-to-phone FILE   deja un archivo en «Nova-para-el-celular» para bajarlo desde el celular
+  ./run.sh --send-to-phone FILE…  manda uno o varios archivos al celular: aparecen solos en la app (pestaña Archivos)
+  ./run.sh --send-menu on|off     «Abrir con → Enviar al celular (Nova)» en el gestor de archivos
 """
+import os
+import sys
 import time
+from pathlib import Path
 
 from nova.companion import files, server, store
 from nova.core import config
@@ -65,13 +69,103 @@ def run_revoke(device_id):
     return 1
 
 
-def run_send(path):
-    try:
-        dest = files.share(path)
-    except ValueError as e:
-        print(f"✘ {e}")
+SEND_ENTRY = "nova-enviar.desktop"
+SEND_MIMES = ("application/octet-stream;application/pdf;application/zip;application/msword;text/plain;text/csv;text/markdown;"
+              "image/jpeg;image/png;image/gif;image/webp;image/svg+xml;video/mp4;video/x-matroska;video/webm;audio/mpeg;audio/ogg;audio/flac;audio/x-wav;"
+              "application/vnd.oasis.opendocument.text;application/vnd.openxmlformats-officedocument.wordprocessingml.document;"
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.openxmlformats-officedocument.presentationml.presentation;")
+
+
+def _toast(text):
+    """Un aviso de escritorio: lo usa --send-to-phone cuando se lanza desde el gestor de archivos (sin terminal donde mostrar el resultado)."""
+    import shutil
+    import subprocess
+    if shutil.which("notify-send"):
+        try:
+            subprocess.Popen(["notify-send", "-a", "Nova", "-i", "document-send", "Nova", text], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+
+def send_files(paths):
+    """Deja archivos para el celular (aparecen solos en la app) y, si tienes avisos por ntfy, suena también en el celular. → (copias, errores)."""
+    if isinstance(paths, (str, bytes, os.PathLike)):
+        paths = [paths]
+    ok, bad = [], []
+    for p in paths:
+        try:
+            ok.append(files.share(p))
+        except ValueError as e:
+            bad.append(f"{p}: {e}")
+    if ok:
+        names = ", ".join(d.name for d in ok[:3]) + (f" y {len(ok) - 3} más" if len(ok) > 3 else "")
+        try:
+            from nova.companion import store
+            from nova.notify import phone
+            if not store.devices():  # con un celular vinculado avisa la propia app; ntfy queda para quien no la usa
+                phone.notify("manual", "Nova te envió un archivo", f"{names}. Ábrelo en la app Nova → Archivos.", tags=("page_facing_up",))
+        except Exception:  # noqa: BLE001 - el aviso por ntfy es un extra: si falla, el archivo ya está para el celular
+            pass
+    return ok, bad
+
+
+def expand_outputs(dests, limit=50):
+    """Lo que produce una conversión (archivos, o una carpeta de imágenes si un PDF se pasa a imágenes) → la lista de archivos que se pueden mandar."""
+    out = []
+    for d in dests:
+        p = Path(d)
+        if p.is_dir():
+            out += sorted(f for f in p.iterdir() if f.is_file())
+        elif p.is_file():
+            out.append(p)
+    return out[:limit]
+
+
+def send_outputs(dests):
+    """Manda al celular lo que acaba de crear una conversión. → (copias, errores)."""
+    return send_files(expand_outputs(dests))
+
+
+def run_send(paths):
+    """Deja uno o varios archivos para el celular: aparecen solos en la app (pestaña Archivos → Recibidos del PC)."""
+    ok, bad = send_files(paths)
+    for d in ok:
+        print(f"✔ Enviado al celular: {d.name}")
+    for b in bad:
+        print(f"✘ {b}")
+    if ok:
+        print("  Aparece solo en la app (pestaña Archivos). Si el celular no está en tu Wi-Fi, lo recibirá la próxima vez que lo esté.")
+    if not sys.stdout.isatty():
+        _toast((f"Enviado al celular: {', '.join(d.name for d in ok[:3])}" if ok else "") + ("\n" if ok and bad else "") + (f"No pude enviar: {bad[0]}" if bad else ""))
+    return 0 if ok and not bad else 1
+
+
+def run_send_menu(action):
+    """«Abrir con → Enviar al celular (Nova)» en el gestor de archivos: crea o quita una entrada de escritorio (solo para tu usuario)."""
+    import shutil
+    import subprocess
+    apps = Path.home() / ".local" / "share" / "applications"
+    path = apps / SEND_ENTRY
+    action = (action or "status").lower()
+    if action == "status":
+        print(f"Menú «Enviar al celular»: {'activado' if path.exists() else 'desactivado'}  (./run.sh --send-menu on | off)")
+        return 0
+    if action == "off":
+        if path.exists():
+            path.unlink()
+        print("✔ Menú «Enviar al celular» quitado.")
+    elif action == "on":
+        run_sh = Path(__file__).resolve().parents[2] / "run.sh"
+        apps.mkdir(parents=True, exist_ok=True)
+        path.write_text("[Desktop Entry]\nType=Application\nName=Enviar al celular (Nova)\nComment=Manda el archivo a tu celular con Nova\n"
+                        f'Exec="{run_sh}" --send-to-phone %F\nIcon=document-send\nTerminal=false\nNoDisplay=true\nCategories=Utility;\n'
+                        f"MimeType={SEND_MIMES}\n", encoding="utf-8")
+        print("✔ Listo: en el gestor de archivos, clic derecho en un archivo → «Abrir con» → «Enviar al celular (Nova)».")
+    else:
+        print("Uso:  ./run.sh --send-menu on | off")
         return 1
-    print(f"✔ Listo para bajar desde el celular: {dest.name}  (carpeta {dest.parent})")
+    if shutil.which("update-desktop-database"):
+        subprocess.run(["update-desktop-database", str(apps)], capture_output=True)
     return 0
 
 

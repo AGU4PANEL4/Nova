@@ -7,6 +7,7 @@ ni por ningún registro, y el campo se vacía en cuanto empieza la conversión.
 """
 import subprocess
 import threading
+from html import escape as html_escape
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QPropertyAnimation, QRectF, Qt, QTimer, Signal
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QGraphic
 from nova.system import convert
 from nova.ui.convert_style import NAME as NAMES
 from nova.ui.convert_style import TilePicker, draw_badge
+from nova.ui.output_options import OutputOptions
 from nova.ui.ui_kit import IconTile
 
 EXTS = sorted({e for exts in convert.KINDS.values() for e in exts})
@@ -264,6 +266,8 @@ class ConvertDialog(QDialog):
         self.pw.returnPressed.connect(self.start)
         ov.addWidget(self.pw_label)
         ov.addWidget(self.pw)
+        self.outopts = OutputOptions()  # carpeta donde guardar (por defecto, la del original) y «mandar también al celular»
+        ov.addWidget(self.outopts)
         v.addWidget(self.card_opts)
 
         self.bar = QProgressBar()
@@ -404,7 +408,8 @@ class ConvertDialog(QDialog):
         self.b_go.setEnabled(has and bool(self.to.count()) and not self.busy)
         self.b_go.setText("Convirtiendo…" if self.busy else ("Convertir" if len(self.paths) < 2 else f"Convertir {len(self.paths)} archivos"))
         self.card_to.setVisible(has)
-        self.card_opts.setVisible(self.name.isVisibleTo(self.card_opts) or self.pw.isVisibleTo(self.card_opts))
+        self.outopts.set_sources(self.paths)
+        self.card_opts.setVisible(has)
         self.b_open.setVisible(self.last_dir is not None)
         for w, was_vis in was.items():
             if w.isVisible() and not was_vis and not self.busy:
@@ -435,19 +440,21 @@ class ConvertDialog(QDialog):
         to, merge = self.to.currentData(), self.merge.isVisible() and self.merge.isChecked()
         paths = list(self.paths)
         name = self.name.text().strip() if self.name.isVisible() else None
+        out_dir, send = self.outopts.out_dir(), self.outopts.send_phone()
         self.pw.clear()  # la contraseña vive solo en esta variable hasta que termine el trabajo
         self.busy = True
         self.out.setText("")
         self.bar.show()
         self._sync()
-        threading.Thread(target=self._work, args=(paths, to, password, merge, name), daemon=True).start()
+        threading.Thread(target=self._work, args=(paths, to, password, merge, name, out_dir, send), daemon=True).start()
 
-    def _work(self, paths, to, password, merge, name=None):
+    def _work(self, paths, to, password, merge, name=None, out_dir=None, send=False):
         results = []
+        self._sent = None
         try:
             if merge:
                 try:
-                    dest = convert.images_to_pdf(paths, name=name)
+                    dest = convert.images_to_pdf(paths, out_dir=out_dir, name=name)
                     results.append((f"{len(paths)} imágenes", True, f"→ {dest.name}", str(dest), paths))
                 except convert.ConvertError as e:
                     results.append((f"{len(paths)} imágenes", False, str(e), "", paths))
@@ -455,12 +462,15 @@ class ConvertDialog(QDialog):
                 for p in paths:
                     fname = Path(p).name
                     try:
-                        dest = convert.convert(p, to, password=password if self.protected.get(p) else None, name=name if len(paths) == 1 else None)
+                        dest = convert.convert(p, to, password=password if self.protected.get(p) else None, out_dir=out_dir, name=name if len(paths) == 1 else None)
                         results.append((fname, True, f"→ {dest.name}", str(dest), [p]))
                     except convert.ConvertError as e:
                         results.append((fname, False, str(e), "", [p]))
                     except Exception as e:  # nunca dejar la ventana colgada
                         results.append((fname, False, f"error inesperado ({type(e).__name__})", "", [p]))
+            if send and any(r[1] for r in results):
+                from nova.companion import cli
+                self._sent = cli.send_outputs([r[3] for r in results if r[1]])
         finally:
             password = None
             self.finished_all.emit(results)
@@ -485,9 +495,16 @@ class ConvertDialog(QDialog):
             return
         # todo bien: se avisa y la ventana se cierra sola
         dests = [r[3] for r in ok]
-        self.out.setText("<span style='color:#a6e3a1;font-size:11pt'>✔ Listo</span> " + (Path(dests[0]).name if len(dests) == 1 else f"{len(dests)} archivos"))
+        sent, self._sent = getattr(self, "_sent", None), None
+        extra = ""
+        if sent and sent[0] and not sent[1]:
+            extra = " · 📱 enviado al celular"
+        elif sent:
+            extra = f" · <span style='color:#f38ba8'>✘ no pude mandarlo al celular: {html_escape(sent[1][0]) if sent[1] else 'nada que enviar'}</span>"
+        self.out.setText("<span style='color:#a6e3a1;font-size:11pt'>✔ Listo</span> " + (Path(dests[0]).name if len(dests) == 1 else f"{len(dests)} archivos") + extra)
         self.converted.emit(dests)
-        QTimer.singleShot(AUTO_CLOSE_MS, self._auto_close)
+        if not (sent and sent[1]):  # si el envío al celular falló, la ventana se queda para que se vea el motivo
+            QTimer.singleShot(AUTO_CLOSE_MS, self._auto_close)
 
     def _auto_close(self):
         if self.busy or self.paths:  # si mientras tanto se añadió algo, no se cierra
@@ -496,6 +513,7 @@ class ConvertDialog(QDialog):
 
     def reset(self):
         self.pw.clear()
+        self.outopts.reset()
         self.out.setText("")
         self.last_dir = None
         self._name_dirty = False

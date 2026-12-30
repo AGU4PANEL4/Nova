@@ -11,6 +11,8 @@ from nova.core import updater
 from nova.system import hyprwin
 from nova.ui import uiprefs
 from nova.features import watches
+from nova.ui import sides
+from nova.ui.sides import SidePanels
 from nova.ui.chat import ChatView
 from nova.ui.dropzone import DropZone, local_files
 from nova.ui.orb import LABEL, PALETTE, Orb
@@ -20,6 +22,7 @@ LABEL_MINI = dict(LABEL, idle=f"Di «{config.WAKE_WORDS[0]}»", listening="Te es
 from nova.ui.panels import ControlPanel, MemoryPanel, NotesPanel, TimersPanel, WatchPanel
 from nova.ui.reminders_panel import RemindersPanel
 from nova.ui.settings_ui import SettingsPage, Wizard, run_bg
+from nova.ui.transfer_panels import ReceivedPanel, SendPanel, sent_text
 from nova.ui.hubs import Hub
 from nova.ui.needinfo import NeedInfoCard
 from nova.ui.ui_kit import (Backdrop, ChipButton, FadeStack, GlassCard, GlassInput, GradientTitle, IconButton, InfoPill, StatusPill, TabBar, font, qc)
@@ -201,10 +204,11 @@ def _install_drag_router():
 
 class AssistantWindow(QWidget):
     # La barra de abajo tiene pocos grupos grandes; cada uno reúne páginas parecidas (ver hubs.py). Una función nueva entra en el grupo al que se parece.
-    TABS = (("chat", "Chat"), ("timer", "Tiempo"), ("sliders", "Sistema"), ("folder", "Personal"))
+    TABS = (("chat", "Chat"), ("timer", "Tiempo"), ("sliders", "Sistema"), ("folder", "Personal"), ("transfer", "Archivos"))
     ORB_BIG, ORB_SMALL, ORB_MINI = 260, 150, 130
     MINI_SIZE = (380, 330)
-    PAGE_SETTINGS, PAGE_WIZARD = 4, 5
+    PAGE_SETTINGS, PAGE_WIZARD = 5, 6
+    COLUMN, SIDE = 760, 22  # ancho máximo del contenido y margen mínimo: en pantallas anchas todo queda en una columna centrada
 
     def __init__(self, ui, engine, setup=False, force_wizard=False):
         super().__init__()
@@ -223,9 +227,12 @@ class AssistantWindow(QWidget):
         self.backdrop = Backdrop(lambda: self.orb.color)
         self.backdrop.setParent(self)
         self.backdrop.lower()
+        self.sides = SidePanels(self, lambda: self.orb.color, lambda: self._state, self.COLUMN)  # adornos en los márgenes
+        self.sides.set_design(uiprefs.get("sides", sides.DEFAULT))
         self.setAcceptDrops(True)  # arrastrar archivos sobre Nova: se reconocen y se ofrecen los formatos (ver DropZone)
         self.dropzone = DropZone(self)
         self.dropzone.convert_requested.connect(self._drop_convert)
+        self.dropzone.send_requested.connect(self._drop_send)
         self.dropzone.open_requested.connect(self.open_converter)
         _install_drag_router()
 
@@ -282,7 +289,9 @@ class AssistantWindow(QWidget):
         self.hub_time = Hub([("timer", "Timers", self.timers), ("bell", "Recordatorios", self.reminders)])
         self.hub_system = Hub([("sliders", "Control", self.control), ("search", "Vigía", self.watch)])
         self.hub_personal = Hub([("folder", "Notas", self.notes), ("sparkle", "Memoria", self.memory)])
-        self.hubs = (self.hub_time, self.hub_system, self.hub_personal)
+        self.sendfiles, self.received = SendPanel(self._companion_up), ReceivedPanel()  # «Archivos»: lo que mandas al celular y lo que recibes de él
+        self.hub_files = Hub([("send", "Enviar", self.sendfiles), ("download", "Recibidos", self.received)])
+        self.hubs = (self.hub_time, self.hub_system, self.hub_personal, self.hub_files)
         for page in (self.chat,) + self.hubs:
             self.stack.addWidget(page)
         self.stack.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Ignored)  # ocupa lo que sobra, sin forzar un alto mínimo
@@ -411,6 +420,9 @@ class AssistantWindow(QWidget):
             panel.toast.connect(self.show_toast)
         self.watch.count.connect(lambda n: self.hub_system.set_badge(self.watch, n))
         self.notes.count.connect(lambda n: self.hub_personal.set_badge(self.notes, n))
+        for panel in (self.sendfiles, self.received):
+            panel.toast.connect(self.show_toast)
+        self.received.count.connect(lambda n: self.hub_files.set_badge(self.received, n))
         self.watch_timer = QTimer(self)  # la insignia de la pestaña se actualiza aunque no la mires
         self.watch_timer.timeout.connect(self._refresh_badges)
         self.watch_timer.start(5000)
@@ -443,6 +455,7 @@ class AssistantWindow(QWidget):
         self._show_page(self._tab_before)
 
     def apply_ui_prefs(self):
+        self.sides.set_design(uiprefs.get("sides", sides.DEFAULT))
         self.btn_mini.setVisible(bool(uiprefs.get("mini_enabled", True)))
 
     def open_wizard(self):
@@ -568,6 +581,7 @@ class AssistantWindow(QWidget):
         self.hub_time.set_badge(self.reminders, len(reminders.pending()))
         self.hub_system.set_badge(self.watch, WatchPanel.total())  # vigilancias activas + cumplidas sin «Entendido»
         self.hub_personal.set_badge(self.notes, len(notes.items()))
+        self.hub_files.set_badge(self.received, 0 if self.received.isVisible() else ReceivedPanel.unseen())  # archivos nuevos del celular
 
     def _run_routine(self, rid):
         from nova.features import routines
@@ -578,8 +592,13 @@ class AssistantWindow(QWidget):
     # ---------- ventana ----------
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        side = max(self.SIDE, (self.width() - self.COLUMN) // 2)
+        if self.layout() is not None and self.layout().contentsMargins().left() != side:
+            self.layout().setContentsMargins(side, 14, side, 16)
         self.backdrop.setGeometry(self.rect())
-        self.backdrop.lower()
+        self.sides.setGeometry(self.rect())
+        self.sides.lower()
+        self.backdrop.lower()  # orden de abajo arriba: fondo, adornos, contenido
         self.dropzone.setGeometry(self.rect())
 
     # ───────── arrastrar archivos para convertirlos ─────────
@@ -637,38 +656,89 @@ class AssistantWindow(QWidget):
         self.show_toast(f"✔ {first.name} · en {where}" if len(dests) == 1 else f"✔ {len(dests)} archivos convertidos · en {where}")
 
     def _drop_convert(self, paths, fmt, merge):
+        """Soltaste archivos sobre un formato: antes de convertir, una ventana pide el nombre y la carpeta (por defecto, los del original)."""
+        # (un momento después, no dentro del propio «soltar»: así quien arrastra —el gestor de archivos— no se queda esperando a la ventana)
+        QTimer.singleShot(150, lambda: self._convert_after_asking(list(paths), fmt, merge))
+
+    def _ask_save_as(self, paths, fmt, merge):
+        """La ventana «Guardar como…» → {name, out_dir, send_phone}, o None si se cancela."""
+        from PySide6.QtWidgets import QDialog
+        from nova.ui.saveas_dialog import SaveAsDialog
+        dlg = SaveAsDialog(paths, fmt, merge, self)
+        try:
+            return dlg.result_options() if dlg.exec() == QDialog.Accepted else None
+        finally:
+            dlg.deleteLater()
+
+    def _convert_after_asking(self, paths, fmt, merge):
+        opts = self._ask_save_as(paths, fmt, merge)
+        if opts is not None:
+            self.convert_files(paths, fmt, merge, opts)
+
+    def convert_files(self, paths, fmt, merge, opts=None):
+        """Convierte en otro hilo y avisa con un aviso breve. `opts`: name, out_dir (None = junto al original) y send_phone (mandar el resultado al celular)."""
         from pathlib import Path
         from nova.system import convert
+        opts = opts or {}
+        name, out_dir, send = opts.get("name"), opts.get("out_dir"), bool(opts.get("send_phone"))
         self.show_toast("⏳ Convirtiendo…")
 
         def work():
             if merge:
-                return [(f"{len(paths)} imágenes", convert.images_to_pdf(paths), "")]
-            out = []
-            for p in paths:
                 try:
-                    out.append((Path(p).name, convert.convert(p, fmt), ""))
+                    rows = [(f"{len(paths)} imágenes", convert.images_to_pdf(paths, out_dir=out_dir, name=name), "")]
                 except convert.ConvertError as e:
-                    out.append((Path(p).name, None, str(e)))
-                except Exception as e:  # noqa: BLE001 - se le dice al usuario
-                    out.append((Path(p).name, None, f"error inesperado ({type(e).__name__})"))
-            return out
+                    rows = [(f"{len(paths)} imágenes", None, str(e))]
+            else:
+                rows = []
+                for p in paths:
+                    try:
+                        rows.append((Path(p).name, convert.convert(p, fmt, out_dir=out_dir, name=name if len(paths) == 1 else None), ""))
+                    except convert.ConvertError as e:
+                        rows.append((Path(p).name, None, str(e)))
+                    except Exception as e:  # noqa: BLE001 - se le dice al usuario
+                        rows.append((Path(p).name, None, f"error inesperado ({type(e).__name__})"))
+            sent = None
+            if send and any(r[1] for r in rows):
+                from nova.companion import cli
+                sent = cli.send_outputs([r[1] for r in rows if r[1]])
+            return rows, sent
 
         def done(res):
             ok, val = res
             if not ok:
                 self.show_toast(f"No pude convertir: {val}")
                 return
-            good = [r for r in val if r[1]]
-            bad = [r for r in val if not r[1]]
+            rows, sent = val
+            good = [r for r in rows if r[1]]
+            bad = [r for r in rows if not r[1]]
             parts = []
             if len(good) == 1:
                 parts.append(f"✔ {good[0][1].name} · en {good[0][1].parent.name or '/'}")
             elif good:
                 parts.append(f"✔ {len(good)} archivos convertidos · en {good[0][1].parent.name or '/'}")
+            if sent is not None:
+                parts.append(self._sent_text(*sent))
             parts += [f"✘ {n}: {why}" for n, _, why in bad[:2]]
             self.show_toast("\n".join(parts))
         run_bg(work, done)
+
+    def _companion_up(self):
+        """¿Está encendido el servidor al que se conecta el celular? (si no, lo que mandes se queda esperando)"""
+        try:
+            from nova.companion import server
+            return bool(getattr(self.engine, "companion", None)) or server.is_running(config.COMPANION_PORT)
+        except Exception:  # noqa: BLE001
+            return True
+
+    def _sent_text(self, ok, bad):
+        return sent_text(ok, bad, self._companion_up())
+
+    def _drop_send(self, paths):
+        """Soltaste archivos sobre «Enviar al celular»: se mandan tal cual (sin convertir) y aparecen solos en la app."""
+        from nova.companion import cli
+        self.show_toast("📱 Enviando al celular…")
+        run_bg(lambda: cli.send_files(paths), lambda res: self.show_toast(self._sent_text(*res[1]) if res[0] else f"✘ No pude mandarlo al celular ({type(res[1]).__name__})"))
 
     def mousePressEvent(self, e):  # arrastrar la ventana desde la cabecera (funciona en Wayland)
         if e.button() == Qt.LeftButton and e.position().y() < 62 and self.windowHandle():

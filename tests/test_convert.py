@@ -14,6 +14,7 @@ from pathlib import Path
 from PIL import Image
 
 from nova.system import convert
+from nova.ui.convert_style import PHONE
 
 ROOT = Path(__file__).resolve().parent.parent
 NET_MODULES = {"requests", "urllib", "urllib3", "http", "httpx", "aiohttp", "socket", "ftplib", "smtplib", "websocket", "websockets", "openai"}
@@ -410,6 +411,147 @@ class Ventana(Base):
         self.wait(d)
         self.assertTrue((self.work / "1 y otras.pdf").is_file())
 
+    # ---- «Guardar como…» y las opciones de carpeta / celular
+    def prefs(self):
+        """Las preferencias de la interfaz de mentira (para que las pruebas no toquen las tuyas)."""
+        from unittest import mock
+        store = {}
+        patcher = mock.patch.multiple("nova.ui.uiprefs", get=lambda k, d=None: store.get(k, d), set=lambda **kw: store.update(kw))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return store
+
+    def test_guardar_como_propone_el_nombre_y_la_carpeta_del_original(self):
+        from nova.ui.output_options import pretty
+        from nova.ui.saveas_dialog import SaveAsDialog
+        self.prefs()
+        src = self.img("foto.png")
+        d = SaveAsDialog([str(src)], "jpg")
+        self.addCleanup(d.deleteLater)
+        self.assertEqual(d.name.text(), "foto")
+        self.assertEqual(d.ext.text(), ".jpg")
+        self.assertEqual(d.options.folder.text(), pretty(self.work))
+        self.assertIsNone(d.options.out_dir())                       # sin tocar nada = junto al original
+        self.assertFalse(d.options.send_phone())
+        self.assertEqual(d.result_options(), {"name": "foto", "out_dir": None, "send_phone": False})
+
+    def test_guardar_como_permite_cambiar_nombre_carpeta_y_mandar_al_celular(self):
+        from unittest import mock
+        from nova.ui.saveas_dialog import SaveAsDialog
+        self.prefs()
+        src = self.img("foto.png")
+        otra = self.dir / "elegida"
+        otra.mkdir()
+        d = SaveAsDialog([str(src)], "jpg")
+        self.addCleanup(d.deleteLater)
+        d.name.setText("mi foto.jpg/..")                              # lo que se escriba se limpia: sin rutas ni extensión repetida
+        with mock.patch("nova.ui.output_options.QFileDialog.getExistingDirectory", return_value=str(otra)):
+            d.options.change_btn.click()
+        d.options.phone.setChecked(True)
+        r = d.result_options()
+        self.assertEqual(r["out_dir"], otra)
+        self.assertTrue(r["send_phone"])
+        self.assertEqual(r["name"], convert.clean_name("mi foto.jpg/..", "jpg"))
+        self.assertNotIn("/", r["name"])
+        d.options.reset_btn.click()                                   # «Junto al original» vuelve a lo de siempre
+        self.assertIsNone(d.options.out_dir())
+
+    def test_guardar_como_con_varios_archivos_y_al_unir(self):
+        from nova.ui.saveas_dialog import SaveAsDialog
+        self.prefs()
+        a, b = self.img("a.png"), self.img("b.png")
+        multi = SaveAsDialog([str(a), str(b)], "jpg")
+        self.addCleanup(multi.deleteLater)
+        self.assertFalse(multi.single)
+        self.assertIsNone(multi.result_options()["name"])             # cada uno conserva su nombre
+        otra_carpeta = self.dir / "otra"
+        otra_carpeta.mkdir()
+        (otra_carpeta / "c.png").write_bytes(a.read_bytes())
+        mixed = SaveAsDialog([str(a), str(otra_carpeta / "c.png")], "jpg")
+        self.addCleanup(mixed.deleteLater)
+        self.assertEqual(mixed.options.folder.text(), "Junto a cada archivo original")
+        merged = SaveAsDialog([str(a), str(b)], "pdf", merge=True)
+        self.addCleanup(merged.deleteLater)
+        self.assertEqual(merged.name.text(), "a y otras")
+        self.assertEqual(merged.ext.text(), ".pdf")
+        self.assertTrue(merged.single)
+
+    def test_guardar_como_al_quitar_contrasena_conserva_la_extension_original(self):
+        from nova.ui.saveas_dialog import SaveAsDialog
+        self.prefs()
+        d = SaveAsDialog([str(self.work / "secreto.pdf")], convert.UNLOCK)
+        self.addCleanup(d.deleteLater)
+        self.assertEqual(d.ext.text(), ".pdf")
+
+    def test_la_casilla_del_celular_se_recuerda(self):
+        from nova.ui.output_options import OutputOptions
+        store = self.prefs()
+        o = OutputOptions()
+        self.addCleanup(o.deleteLater)
+        self.assertFalse(o.send_phone())
+        o.phone.setChecked(True)
+        self.assertTrue(store["convert_send_phone"])
+        o2 = OutputOptions()
+        self.addCleanup(o2.deleteLater)
+        self.assertTrue(o2.send_phone())
+
+    def test_cancelar_la_carpeta_no_cambia_nada(self):
+        from unittest import mock
+        from nova.ui.output_options import OutputOptions
+        self.prefs()
+        o = OutputOptions()
+        self.addCleanup(o.deleteLater)
+        o.set_sources([str(self.work / "x.png")])
+        with mock.patch("nova.ui.output_options.QFileDialog.getExistingDirectory", return_value=""):
+            o.pick()
+        self.assertIsNone(o.out_dir())
+
+    def test_la_ventana_de_convertir_guarda_en_la_carpeta_elegida_y_manda_al_celular(self):
+        import time
+        from unittest import mock
+        from nova.ui.convert_dialog import ConvertDialog
+        self.prefs()
+        dest = self.dir / "destino"
+        dest.mkdir()
+        d = ConvertDialog(paths=[str(self.img("a.png"))])
+        d.show()
+        self.addCleanup(d.close)
+        self.assertIsNone(d.outopts.out_dir())
+        d.outopts._dir = dest
+        d.outopts.phone.setChecked(True)
+        sent = []
+        with mock.patch("nova.companion.cli.send_outputs", side_effect=lambda x: sent.append(list(x)) or ([Path(x[0])], [])):
+            d.start()
+            self.wait(d)
+            t0 = time.time()
+            while not sent and time.time() - t0 < 5:
+                self.app.processEvents()
+                time.sleep(0.02)
+        self.assertEqual(len([p for p in dest.iterdir()]), 1)
+        self.assertEqual([p for p in self.work.iterdir() if p.name != "a.png"], [])     # junto al original no se guardó nada
+        self.assertEqual([Path(x).parent for x in sent[0]], [dest])
+
+    def test_la_ventana_de_convertir_avisa_si_no_pudo_mandarlo_al_celular(self):
+        import time
+        from unittest import mock
+        from nova.ui.convert_dialog import ConvertDialog
+        self.prefs()
+        d = ConvertDialog(paths=[str(self.img("a.png"))])
+        d.show()
+        self.addCleanup(d.close)
+        d.outopts.phone.setChecked(True)
+        with mock.patch("nova.companion.cli.send_outputs", return_value=([], ["a.jpg: no existe"])):
+            d.start()
+            self.wait(d)
+            t0 = time.time()
+            while "celular" not in d.out.text() and time.time() - t0 < 5:
+                self.app.processEvents()
+                time.sleep(0.02)
+        self.assertIn("no pude mandarlo al celular", d.out.text())
+        self.app.processEvents()
+        self.assertTrue(d.isVisible())                                # no se cierra sola: se ve el motivo
+
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -750,6 +892,7 @@ class Arrastrar(Base):
             assistant = speaker = None
             def __getattr__(self, n): return lambda *a, **k: None
         w = AssistantWindow(QtUI(), E())
+        w._ask_save_as = lambda paths, fmt, merge: {"name": None, "out_dir": None, "send_phone": False}  # (la ventana «Guardar como…» se prueba aparte)
         w.resize(380, 330)
         w.show()
         self.spin(0.5)
@@ -788,6 +931,122 @@ class Arrastrar(Base):
 
     def chip(self, w, fmt):
         return next(c for c in w.dropzone.chips if c.fmt == fmt)
+
+    def phone_chip(self, w):
+        return next(c for c in w.dropzone.chips if c.fmt == PHONE)
+
+    def wait_for(self, cond, seconds=8):
+        import time
+        t0 = time.time()
+        while time.time() - t0 < seconds and not cond():
+            self.spin(0.03)
+        return cond()
+
+    def test_arriba_del_todo_hay_enviar_al_celular_y_debajo_los_formatos(self):
+        w = self.window()
+        self.img("foto.png")
+        self.send(w, "enter", (100, 100), "foto.png")
+        self.spin(1.2)
+        chips = w.dropzone.chips
+        self.assertEqual(chips[0].fmt, PHONE)
+        self.assertEqual(chips[0].label, "📱 Enviar al celular")
+        others = [c for c in chips[1:] if c.fmt is not None]
+        self.assertTrue(others)
+        self.assertLess(chips[0].rect.bottom(), min(c.rect.top() for c in others))      # arriba del todo
+        self.assertGreater(chips[0].rect.width(), others[0].rect.width() * 2)           # y ancha, como «Quitar contraseña»
+        self.assertEqual(chips[-1].label, "⚙ Más opciones")                              # y las conversiones siguen abajo como siempre
+        self.img("otra.png")
+        self.send(w, "enter", (100, 100), "foto.png", "otra.png")
+        self.assertEqual(w.dropzone.chips[0].label, "📱 Enviar al celular (2 archivos)")
+
+    def test_soltar_sobre_enviar_al_celular_manda_todo_sin_convertir(self):
+        w = self.window()
+        self.img("foto.png")
+        (self.work / "notas.py").write_text("1")
+        got = []
+        w.dropzone.send_requested.connect(got.append)
+        self.send(w, "enter", (100, 100), "foto.png", "notas.py")
+        self.spin(1.2)
+        c = self.phone_chip(w).rect.center()
+        self.send(w, "drop", (c.x(), c.y()), "foto.png", "notas.py")
+        self.assertEqual(got, [[str(self.work / "foto.png"), str(self.work / "notas.py")]])  # también lo que no se convierte
+        self.spin(0.6)
+        self.assertEqual(sorted(p.name for p in self.work.iterdir()), ["foto.png", "notas.py"])  # no se creó ningún archivo nuevo
+
+    def test_lo_que_no_se_convierte_tambien_se_puede_mandar(self):
+        w = self.window()
+        (self.work / "notas.py").write_text("1")
+        self.send(w, "enter", (100, 100), "notas.py")
+        self.spin(1.0)
+        self.assertEqual([c.fmt for c in w.dropzone.chips], [PHONE, None])
+
+    def test_enviar_al_celular_avisa_y_manda_los_archivos(self):
+        from unittest import mock
+        w = self.window()
+        self.img("foto.png")
+        w._companion_up = lambda: True
+        with mock.patch("nova.companion.cli.send_files", return_value=([self.work / "foto.png"], [])) as send:
+            w._drop_send([str(self.work / "foto.png")])
+            self.assertTrue(self.wait_for(lambda: "Enviado al celular" in w.toast_lbl.text()))
+        send.assert_called_once_with([str(self.work / "foto.png")])
+        self.assertIn("foto.png", w.toast_lbl.text())
+        w._companion_up = lambda: False  # con el servidor del celular apagado se avisa de por qué no aparecerá
+        with mock.patch("nova.companion.cli.send_files", return_value=([self.work / "foto.png"], [])):
+            w._drop_send([str(self.work / "foto.png")])
+            self.assertTrue(self.wait_for(lambda: "apagado" in w.toast_lbl.text()))
+
+    def test_soltar_sobre_un_formato_pide_nombre_y_carpeta_antes_de_convertir(self):
+        w = self.window()
+        self.img("foto.png")
+        asked = []
+        dest_dir = self.dir / "salida"
+        dest_dir.mkdir()
+
+        def ask(paths, fmt, merge):
+            asked.append((list(paths), fmt, merge))
+            return {"name": "mi foto", "out_dir": dest_dir, "send_phone": False}
+        w._ask_save_as = ask
+        self.send(w, "enter", (100, 100), "foto.png")
+        self.spin(1.2)
+        c = self.chip(w, "jpg").rect.center()
+        self.send(w, "drop", (c.x(), c.y()), "foto.png")
+        self.assertTrue(self.wait_for(lambda: (dest_dir / "mi foto.jpg").exists()))
+        self.assertEqual(asked, [([str(self.work / "foto.png")], "jpg", False)])
+        self.assertFalse((self.work / "foto.jpg").exists())                              # no se guardó junto al original: se eligió otra carpeta
+        self.assertTrue(self.wait_for(lambda: "mi foto.jpg" in w.toast_lbl.text()))
+
+    def test_si_se_cancela_la_ventana_no_se_convierte(self):
+        w = self.window()
+        self.img("foto.png")
+        w._ask_save_as = lambda *a: None
+        self.send(w, "enter", (100, 100), "foto.png")
+        self.spin(1.2)
+        c = self.chip(w, "jpg").rect.center()
+        self.send(w, "drop", (c.x(), c.y()), "foto.png")
+        self.spin(1.0)
+        self.assertEqual(sorted(p.name for p in self.work.iterdir()), ["foto.png"])
+
+    def test_convertir_y_mandar_al_celular(self):
+        from unittest import mock
+        w = self.window()
+        self.img("foto.png")
+        w._companion_up = lambda: True
+        sent = []
+        with mock.patch("nova.companion.cli.send_outputs", side_effect=lambda d: sent.append(list(d)) or ([Path(d[0])], [])):
+            w.convert_files([str(self.work / "foto.png")], "jpg", False, {"name": None, "out_dir": None, "send_phone": True})
+            self.assertTrue(self.wait_for(lambda: "Enviado al celular" in w.toast_lbl.text()))
+        self.assertEqual([Path(x).name for x in sent[0]], ["foto.jpg"])
+        self.assertIn("✔ foto.jpg", w.toast_lbl.text())
+
+    def test_unir_imagenes_respeta_nombre_y_carpeta(self):
+        w = self.window()
+        self.img("a.png")
+        self.img("b.png")
+        out = self.dir / "pdfs"
+        out.mkdir()
+        w.convert_files([str(self.work / "a.png"), str(self.work / "b.png")], "pdf", True, {"name": "juntas", "out_dir": out, "send_phone": False})
+        self.assertTrue(self.wait_for(lambda: (out / "juntas.pdf").exists()))
+        self.assertTrue(self.wait_for(lambda: "juntas.pdf" in w.toast_lbl.text()))
 
     def test_muestra_los_formatos_y_convierte_al_soltar_sobre_uno(self):
         w = self.window()
@@ -830,8 +1089,8 @@ class Arrastrar(Base):
         w = self.window()
         self.pdf("p.pdf", pages=1, password="secreta")
         self.send(w, "enter", (100, 100), "p.pdf")
-        self.assertEqual(w.dropzone.chips[0].fmt, convert.UNLOCK)
-        c = w.dropzone.chips[0].rect.center()
+        unlock = next(ch for ch in w.dropzone.chips if ch.fmt == convert.UNLOCK)
+        c = unlock.rect.center()
         self.send(w, "drop", (c.x(), c.y()), "p.pdf")
         self.spin(0.3)
         self.assertTrue(w._conv.isVisible())

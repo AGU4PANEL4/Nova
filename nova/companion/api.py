@@ -83,6 +83,12 @@ def agenda(device, rest, query, body):
     return 200, {"timers": timers_payload(), "reminders": reminders_payload(), "now": time.time()}
 
 
+def _memory():
+    """Lo que Nova recuerda de ti (viaja cifrado con la agenda)."""
+    from nova.ai.memory import MEMORY
+    return [str(f.get("text") or f.get("fact") or "") if isinstance(f, dict) else str(f) for f in MEMORY.facts()][-300:]
+
+
 def build_snapshot(days=14):
     """La agenda completa tal como la necesita la app (y la nube): temporizadores, recordatorios con las próximas veces de cada uno y notas.
     `rev` es una huella del contenido: si no cambia nada, no cambia."""
@@ -102,7 +108,7 @@ def build_snapshot(days=14):
     timers = [{"id": t["id"], "text": t["text"], "when": t["when"]} for t in timers_payload()]
     from nova.companion import cloud as cl
     # `cmds`: qué pasó con las órdenes que el celular dejó en la nube (así la app sabe cuándo ya no hay nada «pendiente»)
-    body_ = {"timers": timers, "reminders": reminders, "notes": notes_payload(None), "days": days, "cmds": cl.applied_log()}
+    body_ = {"timers": timers, "reminders": reminders, "notes": notes_payload(None), "memory": _memory(), "days": days, "cmds": cl.applied_log()}
     rev = hashlib.sha256(json.dumps(body_, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
     return {"version": 1, "rev": rev, "now": now, "horizon": horizon, **body_}
 

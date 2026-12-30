@@ -8,10 +8,11 @@ from PySide6.QtWidgets import QGridLayout, QSizePolicy, QWidget
 from nova.system import convert
 from nova.ui.ui_kit import C, font, qc
 
-FAMILY = {"pdf": "red", "docx": "blue", "odt": "blue", "rtf": "blue", "txt": "teal", "xlsx": "green", "ods": "green", "csv": "green",
+PHONE = "__phone__"  # la baldosa «Enviar al celular» del panel de arrastrar (no es un formato)
+FAMILY = {PHONE: "green", "pdf": "red", "docx": "blue", "odt": "blue", "rtf": "blue", "txt": "teal", "xlsx": "green", "ods": "green", "csv": "green",
           "pptx": "peach", "odp": "peach", "png": "mauve", "jpg": "mauve", "jpeg": "mauve", "webp": "mauve", "bmp": "mauve", "gif": "mauve",
           "tiff": "mauve", "tif": "mauve", convert.UNLOCK: "yellow"}
-NAME = dict(convert.SHORT, **{convert.UNLOCK: "Quitar contraseña"})
+NAME = dict(convert.SHORT, **{convert.UNLOCK: "Quitar contraseña", PHONE: "Enviar al celular"})
 
 
 def color_of(fmt):
@@ -46,16 +47,19 @@ def draw_tile(p, rect, fmt, label, hover=0.0, selected=False, alpha=255, action=
     path.addRoundedRect(r, 16, 16)
     base = qc("text", (10 + 16 * hover) * a)
     p.fillPath(path, base)
+    phone = fmt == PHONE  # «Enviar al celular»: un toque verde en reposo, para distinguirla de los formatos
+    if phone:
+        p.fillPath(path, qc("green", (24 + 24 * hover) * a))
     if selected or hover > 0.02:
         tint = QLinearGradient(r.topLeft(), r.bottomRight())
         tint.setColorAt(0, qc(name, (50 + 90 * hover + (60 if selected else 0)) * a))
         tint.setColorAt(1, qc(name, (14 + 40 * hover + (40 if selected else 0)) * a))
         p.fillPath(path, QBrush(tint))
-    p.setPen(QPen(qc(name if (selected or hover > 0.02) else "text", (200 if selected else 70 + 150 * hover if hover > 0.02 else 38) * a), 1.5 if selected or hover > 0.3 else 1))
+    p.setPen(QPen(qc(name if (selected or hover > 0.02 or phone) else "text", (200 if selected else 70 + 150 * hover if hover > 0.02 else 120 if phone else 38) * a), 1.5 if selected or hover > 0.3 else 1))
     p.setBrush(Qt.NoBrush)
     p.drawPath(path)
     if wide or action:
-        p.setPen(qc("text" if not action else "sub", (230 if hover > 0.3 or selected else 190) * a))
+        p.setPen(qc("green" if phone else "text" if not action else "sub", (245 if hover > 0.3 or selected else 215 if phone else 190) * a))
         p.setFont(font(9.5, QFont.DemiBold))
         p.drawText(r, Qt.AlignCenter, label)
         return

@@ -18,7 +18,7 @@ os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.services=false;qt.qpa.wayland.
 # Red de seguridad de las actualizaciones: ANTES de importar nada de Nova (si la versión nueva está rota, aquí aún se puede volver a la anterior)
 import bootguard  # noqa: E402
 
-_UTILITY = {"--doctor", "--report", "--latency", "--export", "--import", "--phone-test", "--companion", "--companion-service", "--companion-run", "--pair", "--devices", "--revoke", "--send-to-phone", "--wake-calibrate", "--icon", "--help", "-h", "--setup-check"}
+_UTILITY = {"--doctor", "--report", "--latency", "--export", "--import", "--phone-test", "--companion", "--companion-service", "--companion-run", "--pair", "--devices", "--revoke", "--send-to-phone", "--send-menu", "--wake-calibrate", "--icon", "--help", "-h", "--setup-check"}
 BOOT_NOTE = "" if _UTILITY & set(sys.argv[1:]) else bootguard.start(Path(__file__).resolve().parent)
 if BOOT_NOTE:
     print(BOOT_NOTE, flush=True)
@@ -118,7 +118,8 @@ def main():
     ap.add_argument("--devices", action="store_true", help="los celulares vinculados a Nova")
     ap.add_argument("--cloud", nargs="*", metavar="ACCIÓN", help="nube opcional y cifrada para ver la agenda desde cualquier red: init | connect URL | test | status | rotate | off")
     ap.add_argument("--revoke", metavar="ID", help="quita un celular vinculado (mira los ids con --devices)")
-    ap.add_argument("--send-to-phone", metavar="ARCHIVO", help="deja un archivo para bajarlo desde el celular (carpeta Nova-para-el-celular)")
+    ap.add_argument("--send-to-phone", metavar="ARCHIVO", nargs="+", help="manda uno o varios archivos al celular: aparecen solos en la app")
+    ap.add_argument("--send-menu", metavar="on|off", nargs="?", const="status", help="añade «Enviar al celular» al menú «Abrir con» del gestor de archivos")
     ap.add_argument("--export", nargs="?", const="", metavar="RUTA", help="guarda una copia de seguridad de tus notas, recordatorios, memoria, rutinas y ajustes en un .zip")
     ap.add_argument("--with-keys", action="store_true", help="con --export: incluye también las claves del .env (guarda el zip como una contraseña)")
     ap.add_argument("--import", dest="import_zip", metavar="ZIP", help="restaura una copia hecha con --export (antes guarda lo actual aparte)")
@@ -144,6 +145,9 @@ def main():
     if args.companion_service:
         from nova.companion import service
         sys.exit(service.run_cli(args.companion_service))
+    if args.send_menu:
+        from nova.companion import cli
+        sys.exit(cli.run_send_menu(args.send_menu))
     if args.companion or args.pair or args.devices or args.revoke or args.send_to_phone:
         from nova.companion import cli
         sys.exit(cli.run_server() if args.companion else cli.run_pair() if args.pair else cli.run_devices() if args.devices

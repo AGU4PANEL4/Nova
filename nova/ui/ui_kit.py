@@ -104,6 +104,15 @@ def draw_icon(p, name, rect, color, width=1.9):
     elif name == "send":
         p.drawLine(QPointF(0, 8), QPointF(0, -7))
         p.drawPolyline(_poly((-6, -1), (0, -7), (6, -1)))
+    elif name == "transfer":  # dos flechas: una sube y otra baja
+        p.drawLine(QPointF(-4, 8), QPointF(-4, -7))
+        p.drawPolyline(_poly((-8, -3), (-4, -7), (0, -3)))
+        p.drawLine(QPointF(4, -8), QPointF(4, 7))
+        p.drawPolyline(_poly((0, 3), (4, 7), (8, 3)))
+    elif name == "download":
+        p.drawLine(QPointF(0, -8), QPointF(0, 4))
+        p.drawPolyline(_poly((-6, -2), (0, 4), (6, -2)))
+        p.drawPolyline(_poly((-8, 4), (-8, 8), (8, 8), (8, 4)))
     elif name == "plus":
         p.drawLine(QPointF(0, -7), QPointF(0, 7))
         p.drawLine(QPointF(-7, 0), QPointF(7, 0))

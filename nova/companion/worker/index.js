@@ -10,12 +10,60 @@ const KEEP_SECONDS = 30 * 86400; // lo que el PC no recoge en 30 días se descar
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 
+const MAX_CHUNK = 1_000_000; // texto de un trozo cifrado (unos 700 KB reales)
+const MAX_PARTS = 40; // ~28 MB por archivo
+const MAX_FILES_TEXT = 200_000_000; // todo lo guardado; D1 gratis admite 500 MB por base
+const FILE_SECONDS = 7 * 86400; // los archivos se borran solos a los 7 días
+
+// Archivos: el PC los sube cifrados en trozos (PUT …/id/n), al final los publica (POST …/id) y el celular los baja.
+async function files(request, env, id, n) {
+  const now = Math.floor(Date.now() / 1000);
+  const db = env.DB;
+  if (!id) {
+    if (request.method !== "GET") return reply(405, { error: "método no permitido" });
+    await db.batch([
+      db.prepare("DELETE FROM files WHERE created_at < ?1").bind(now - FILE_SECONDS),
+      db.prepare("DELETE FROM parts WHERE created_at < ?1").bind(now - FILE_SECONDS),
+    ]);
+    const rows = await db.prepare("SELECT id, meta, parts, created_at FROM files ORDER BY created_at DESC LIMIT 100").all();
+    return reply(200, { files: rows.results || [] });
+  }
+  if (n !== undefined && request.method === "PUT") {
+    const text = await request.text();
+    if (!text || text.length > MAX_CHUNK || Number(n) >= MAX_PARTS) return reply(413, { error: "trozo demasiado grande" });
+    const used = await db.prepare("SELECT COALESCE(SUM(LENGTH(blob)), 0) AS s FROM parts").first();
+    if ((used?.s ?? 0) + text.length > MAX_FILES_TEXT) return reply(507, { error: "la nube está llena: borra archivos antiguos" });
+    await db.prepare("INSERT OR REPLACE INTO parts (id, n, blob, created_at) VALUES (?1, ?2, ?3, ?4)").bind(id, Number(n), text, now).run();
+    return reply(200, { ok: true });
+  }
+  if (n !== undefined && request.method === "GET") {
+    const row = await db.prepare("SELECT blob FROM parts WHERE id = ?1 AND n = ?2").bind(id, Number(n)).first();
+    return row ? reply(200, { blob: row.blob }) : reply(404, { error: "no existe" });
+  }
+  if (request.method === "POST") {
+    let body;
+    try { body = JSON.parse(await request.text()); } catch { return reply(400, { error: "JSON no válido" }); }
+    if (typeof body?.meta !== "string" || body.meta.length > 4000 || !Number.isInteger(body?.parts) || body.parts < 1 || body.parts > MAX_PARTS) {
+      return reply(400, { error: "faltan meta y parts" });
+    }
+    await db.prepare("INSERT OR REPLACE INTO files (id, meta, parts, created_at) VALUES (?1, ?2, ?3, ?4)").bind(id, body.meta, body.parts, now).run();
+    return reply(200, { ok: true });
+  }
+  if (request.method === "DELETE") {
+    await db.batch([db.prepare("DELETE FROM files WHERE id = ?1").bind(id), db.prepare("DELETE FROM parts WHERE id = ?1").bind(id)]);
+    return reply(200, { ok: true });
+  }
+  return reply(405, { error: "método no permitido" });
+}
+
 let ready; // la tabla se crea la primera vez que llega una petición (sin pasos manuales para quien lo despliega)
 function init(env) {
   // (D1 exige una sentencia por línea)
   ready ??= env.DB.exec(
     "CREATE TABLE IF NOT EXISTS box (name TEXT PRIMARY KEY, rev TEXT NOT NULL, blob TEXT NOT NULL, updated_at INTEGER NOT NULL)\n" +
-    "CREATE TABLE IF NOT EXISTS cmds (id TEXT PRIMARY KEY, blob TEXT NOT NULL, created_at INTEGER NOT NULL)"
+    "CREATE TABLE IF NOT EXISTS cmds (id TEXT PRIMARY KEY, blob TEXT NOT NULL, created_at INTEGER NOT NULL)\n" +
+    "CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, meta TEXT NOT NULL, parts INTEGER NOT NULL, created_at INTEGER NOT NULL)\n" +
+    "CREATE TABLE IF NOT EXISTS parts (id TEXT, n INTEGER, blob TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (id, n))"
   ).catch((e) => { ready = undefined; throw e; });
   return ready;
 }
@@ -81,7 +129,8 @@ export default {
     const isSnapshot = url.pathname === "/v1/snapshot";
     const isCommands = url.pathname === "/v1/commands";
     const isAck = url.pathname === "/v1/commands/ack";
-    if (!isSnapshot && !isCommands && !isAck) return reply(404, { error: "no existe" });
+    const file = url.pathname.match(/^\/v1\/files(?:\/([A-Za-z0-9_-]{8,64})(?:\/(\d{1,2}))?)?$/);
+    if (!isSnapshot && !isCommands && !isAck && !file) return reply(404, { error: "no existe" });
 
     const auth = await authorized(request, env);
     if (auth === null) return reply(503, { error: "falta NOVA_TOKEN (mínimo 32 caracteres) en el Worker" });
@@ -89,6 +138,7 @@ export default {
 
     try {
       await init(env);
+      if (file) return await files(request, env, file[1], file[2]);
       if (isCommands || isAck) return await commands(request, env, isAck);
       if (request.method === "GET") {
         const row = await env.DB.prepare("SELECT rev, blob, updated_at FROM box WHERE name = 'snapshot'").first();

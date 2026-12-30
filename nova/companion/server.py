@@ -282,6 +282,7 @@ def _make_handler(owner):
             store.log(dev["name"], f"te envió «{path.name}»")
             owner.event(f"📎 {dev['name']} te envió «{path.name}»", path)
             self._json(201, {"name": path.name, "size": path.stat().st_size})
+            files.announce(path, device=dev["name"])  # (después de contestar: el celular no espera al aviso del escritorio)
 
         def _download(self, dev, name):
             p = files.resolve(name)

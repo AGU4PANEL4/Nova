@@ -308,8 +308,8 @@ class Pestana(Aislado):
         self.addCleanup(lambda: (w.hide(), w.deleteLater()))
         w.show()
         self.spin(0.5)
-        self.assertEqual([name for _, name in w.TABS], ["Chat", "Tiempo", "Sistema", "Personal"])   # la barra de abajo: pocos grupos grandes
-        self.assertEqual([[p for p in hub.panels] for hub in w.hubs], [[w.timers, w.reminders], [w.control, w.watch], [w.notes, w.memory]])
+        self.assertEqual([name for _, name in w.TABS], ["Chat", "Tiempo", "Sistema", "Personal", "Archivos"])   # la barra de abajo: pocos grupos grandes
+        self.assertEqual([[p for p in hub.panels] for hub in w.hubs], [[w.timers, w.reminders], [w.control, w.watch], [w.notes, w.memory], [w.sendfiles, w.received]])
         reminders.add_from_text("mañana 9:30 llamar al banco")
         tools.timer_add(300, "té")
         w.timers.refresh()
@@ -322,6 +322,8 @@ class Pestana(Aislado):
         self.assertEqual((w.stack.currentIndex(), w.tabs.cur, w.hub_time.current_panel()), (1, 1, w.reminders))
         w.show_panel(w.memory)
         self.assertEqual((w.stack.currentIndex(), w.tabs.cur, w.hub_personal.current_panel()), (3, 3, w.memory))
+        w.show_panel(w.received)                                  # «Archivos» es su propio grupo, con Enviar y Recibidos
+        self.assertEqual((w.stack.currentIndex(), w.tabs.cur, w.hub_files.current_panel()), (4, 4, w.received))
 
 
 class Aviso(unittest.TestCase):

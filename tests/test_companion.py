@@ -24,14 +24,15 @@ class Entorno(Aislado):
     def setUp(self):
         super().setUp()
         d = self.tmp / "companion"
-        self._csaved = (store.DIR, store.DEVICES, store.PAIRING, tlscert.CERT, tlscert.KEY, config.COMPANION_INBOX, config.COMPANION_OUTBOX, config.COMPANION_MAX_MB)
+        self._csaved = (store.DIR, store.DEVICES, store.PAIRING, tlscert.CERT, tlscert.KEY, config.COMPANION_INBOX, config.COMPANION_OUTBOX, config.COMPANION_MAX_MB, config.COMPANION_ON_RECEIVE)
+        config.COMPANION_ON_RECEIVE = "nada"  # las pruebas nunca lanzan avisos ni abren archivos de verdad en tu escritorio
         store.DIR, store.DEVICES, store.PAIRING = d, d / "devices.json", d / "pairing.json"
         tlscert.CERT, tlscert.KEY = d / "cert.pem", d / "key.pem"
         config.COMPANION_INBOX, config.COMPANION_OUTBOX = str(self.tmp / "inbox"), str(self.tmp / "outbox")
         store.EVENTS.clear()
 
     def tearDown(self):
-        (store.DIR, store.DEVICES, store.PAIRING, tlscert.CERT, tlscert.KEY, config.COMPANION_INBOX, config.COMPANION_OUTBOX, config.COMPANION_MAX_MB) = self._csaved
+        (store.DIR, store.DEVICES, store.PAIRING, tlscert.CERT, tlscert.KEY, config.COMPANION_INBOX, config.COMPANION_OUTBOX, config.COMPANION_MAX_MB, config.COMPANION_ON_RECEIVE) = self._csaved
         super().tearDown()
 
 

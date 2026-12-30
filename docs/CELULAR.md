@@ -32,10 +32,23 @@ Con el PC apagado no hay servidor (lo único que llega entonces son los avisos p
 |---|---|
 | **Hoy** | Ver, crear y cancelar temporizadores; ver, crear («mañana 9:30 llamar al banco»), posponer y cancelar recordatorios |
 | **Notas** | Ver, añadir, marcar y borrar notas por lista |
-| **Archivos** | Subir archivos al PC (caen en `Descargas/Nova-del-celular`, sin pisar nunca otros) y bajar los que dejes en `Descargas/Nova-para-el-celular` |
+| **Archivos** | Mandar archivos al PC (caen en `Descargas/Nova-del-celular`, sin pisar nunca otros) y recibir los que dejes en `Descargas/Nova-para-el-celular`, **sin buscar carpetas** (ver abajo) |
 | **Más** | Buscar en internet (la misma búsqueda de Nova), enviar texto al portapapeles del PC y traer el actual |
 
-Para pasar un archivo del PC al celular: cópialo a la carpeta `Nova-para-el-celular` o `./run.sh --send-to-phone ARCHIVO` (por ejemplo un PDF recién convertido).
+### Archivos sin carpetas
+**En Nova (PC)** hay una pestaña propia, **Archivos**, con dos páginas: **Enviar** (arrastras archivos al recuadro o los eliges con el botón, y aparecen solos en el celular; debajo ves lo que aún espera a que el celular lo baje y puedes quitarlo)
+y **Recibidos** (lo que mandaste desde el celular, lo más nuevo primero, con **Abrir**, **ver su carpeta** y **borrar** —a la papelera si tu escritorio tiene—, más «Borrar todo» para que no se acumulen; la pestaña muestra un distintivo con lo nuevo).
+Si arrastras un archivo a cualquier parte de Nova, el panel de siempre ofrece abajo las conversiones y, **arriba**, «📱 Enviar al celular».
+Al elegir una conversión se abre una ventana para decidir el **nombre** y la **carpeta** (por defecto, los del archivo original) y marcar «Mandar también al celular cuando termine».
+
+**Del celular al PC:** en cualquier app (Galería, Archivos, WhatsApp…) pulsa **Compartir → Nova**. El archivo sale solo hacia el PC; si no estás en tu Wi-Fi, espera en la app y sale al llegar.
+En el PC cae en `Descargas/Nova-del-celular` y Nova te lo avisa con una notificación con botón **Abrir** (o lo abre directamente, o abre su carpeta): se elige en
+Ajustes → Avisos al celular o con `COMPANION_ON_RECEIVE=aviso|abrir|carpeta|nada`.
+
+**Del PC al celular:** arrástralo a Ajustes → Avisos al celular, o `./run.sh --send-to-phone ARCHIVO…` (acepta varios), o clic derecho → «Abrir con» → «Enviar al celular (Nova)»
+(se activa con `./run.sh --send-menu on` y se quita con `off`). Aparece solo en la app (pestaña Archivos → «Recibidos del PC»), se baja solo —hasta 100 MB; los más grandes esperan a que los pidas—
+y con un toque se abre en la app adecuada. Con la app cerrada, la sincronización en segundo plano (cada ~15 min) lo baja y avisa con una notificación; si tienes avisos por ntfy, además suena enseguida.
+Solo funciona por tu Wi-Fi: los archivos no pasan por la nube.
 
 ## Seguridad (qué hay y qué no)
 - **Solo red local.** El servidor rechaza cualquier dirección que no sea de tu red doméstica (192.168…, 10…, 172.16–31…) o de Tailscale (`COMPANION_TAILSCALE=0` lo quita), aunque el puerto estuviera abierto.
