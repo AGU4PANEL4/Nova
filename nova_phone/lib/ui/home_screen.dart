@@ -69,15 +69,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       listenable: s,
       builder: (context, _) => Scaffold(
         appBar: AppBar(
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          title: Row(
             children: [
-              Text(s.serverName),
-              Text(
-                _status(s),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: s.online ? kGreen : kPeach,
+              Image.asset('assets/logo.png', width: 38, height: 38),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(s.serverName, overflow: TextOverflow.ellipsis),
+                    Text(
+                      _status(s),
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
+                        color: s.online ? kGreen : kPeach,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -170,30 +180,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _tab,
-          onDestinationSelected: (i) => setState(() => _tab = i),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.today_outlined),
-              selectedIcon: Icon(Icons.today),
-              label: 'Hoy',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.sticky_note_2_outlined),
-              selectedIcon: Icon(Icons.sticky_note_2),
-              label: 'Notas',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.folder_outlined),
-              selectedIcon: Icon(Icons.folder),
-              label: 'Archivos',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.more_horiz),
-              selectedIcon: Icon(Icons.more_horiz),
-              label: 'Más',
-            ),
+        bottomNavigationBar: NovaNavBar(
+          index: _tab,
+          onTap: (i) => setState(() => _tab = i),
+          items: const [
+            NavItem(Icons.today_rounded, 'Hoy'),
+            NavItem(Icons.sticky_note_2_rounded, 'Notas'),
+            NavItem(Icons.folder_rounded, 'Archivos'),
+            NavItem(Icons.more_horiz_rounded, 'Más'),
           ],
         ),
       ),

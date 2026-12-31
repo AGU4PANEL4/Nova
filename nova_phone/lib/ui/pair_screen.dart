@@ -48,6 +48,8 @@ class _PairScreenState extends State<PairScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          Center(child: Image.asset('assets/logo.png', width: 96, height: 96)),
+          const SizedBox(height: 12),
           const Text(
             '1. Pon el celular en la misma Wi-Fi que tu PC.\n2. En Nova: Ajustes → Celular → «Vincular un celular».\n3. Escanea el QR.',
             style: TextStyle(color: kDim),

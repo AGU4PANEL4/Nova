@@ -34,6 +34,7 @@ class _NovaAppState extends State<NovaApp> {
       title: 'Nova',
       debugShowCheckedModeBanner: false,
       theme: novaTheme(),
+      builder: (context, child) => NovaBackground(child: child!),
       home: ListenableBuilder(
         listenable: state,
         builder: (context, _) {
