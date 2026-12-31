@@ -171,7 +171,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               child: IndexedStack(
                 index: _tab,
                 children: [
-                  TodayTab(state: s),
+                  TodayTab(state: s, onGoTo: (i) => setState(() => _tab = i)),
                   NotesTab(state: s),
                   FilesTab(state: s),
                   MoreTab(state: s),

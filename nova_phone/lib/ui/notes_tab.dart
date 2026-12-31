@@ -7,7 +7,7 @@ class NotesTab extends StatelessWidget {
   const NotesTab({super.key, required this.state});
   final AppState state;
 
-  Future<void> _add(BuildContext context) async {
+  Future<void> add(BuildContext context) async {
     final v = await askFields(context, 'Nueva nota', [
       Field('Nota'),
       Field('Lista (opcional)', hint: 'compras'),
@@ -28,7 +28,7 @@ class NotesTab extends StatelessWidget {
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _add(context),
+        onPressed: () => add(context),
         icon: const Icon(Icons.add),
         label: const Text('Nota'),
       ),

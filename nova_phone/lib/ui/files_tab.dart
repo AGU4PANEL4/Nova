@@ -114,13 +114,6 @@ class _FilesTabState extends State<FilesTab> {
             icon: const Icon(Icons.upload_file),
             label: const Text('Elegir archivos'),
           ),
-          const Padding(
-            padding: EdgeInsets.fromLTRB(4, 6, 4, 0),
-            child: Text(
-              'Llegan a Descargas/Nova-del-celular, sin pisar nunca otros archivos.',
-              style: TextStyle(color: kDim, fontSize: 12),
-            ),
-          ),
           for (final u in _uploads)
             Card(
               child: Padding(
@@ -152,7 +145,7 @@ class _FilesTabState extends State<FilesTab> {
           const SectionTitle('Del PC al celular'),
           if (_loaded && _files.isEmpty)
             const EmptyNote(
-              'No hay archivos. Pon uno en la carpeta «Nova-para-el-celular» del PC, o usa ./run.sh --send-to-phone ARCHIVO.',
+              'No hay archivos.',
             ),
           for (final f in _files)
             Card(

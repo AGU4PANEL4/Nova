@@ -6,10 +6,12 @@ import '../app_state.dart';
 import '../core/format.dart';
 import '../core/updater.dart';
 import 'common.dart';
+import 'notes_tab.dart';
 
 class TodayTab extends StatelessWidget {
-  const TodayTab({super.key, required this.state});
+  const TodayTab({super.key, required this.state, required this.onGoTo});
   final AppState state;
+  final ValueChanged<int> onGoTo; // cambia de pestaña desde un atajo
 
   Future<void> _newTimer(BuildContext context) async {
     final v = await askFields(context, 'Temporizador', [
@@ -86,32 +88,6 @@ class TodayTab extends StatelessWidget {
     if (!ok) return;
   }
 
-  Future<void> _create(BuildContext context) async {
-    final what = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.timer_outlined),
-              title: const Text('Temporizador'),
-              onTap: () => Navigator.pop(ctx, 'timer'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.alarm_add_outlined),
-              title: const Text('Recordatorio'),
-              onTap: () => Navigator.pop(ctx, 'reminder'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (!context.mounted) return;
-    if (what == 'timer') await _newTimer(context);
-    if (what == 'reminder') await _newReminder(context);
-  }
-
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
@@ -128,23 +104,38 @@ class TodayTab extends StatelessWidget {
     });
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _create(context),
-        icon: const Icon(Icons.add),
-        label: const Text('Nuevo'),
-      ),
       body: RefreshIndicator(
         onRefresh: () => state.refresh(force: true),
         child: ListView(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 90),
           children: [
+            _NextCard(state: state),
             _AlarmBanner(state: state),
+            const SectionTitle('Atajos'),
+            GridView.count(
+              crossAxisCount: 3,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 9,
+              crossAxisSpacing: 9,
+              childAspectRatio: 1.15,
+              children: [
+                _Shortcut(Icons.timer_outlined, 'Temporizador', const Color(0xFF2B3148), () => _newTimer(context)),
+                _Shortcut(Icons.alarm_add_outlined, 'Recordar', const Color(0xFF3A3046), () => _newReminder(context)),
+                _Shortcut(Icons.edit_note, 'Nota', const Color(0xFF2D3B3C), () => NotesTab(state: state).add(context)),
+                _Shortcut(Icons.upload_file, 'Enviar archivo', const Color(0xFF2C3A44), () => onGoTo(2)),
+                _Shortcut(Icons.content_paste, 'Portapapeles', const Color(0xFF40343A), () => onGoTo(3)),
+                _Shortcut(Icons.search, 'Buscar', const Color(0xFF33324A), () => onGoTo(3)),
+              ],
+            ),
             if (state.update != null)
               Card(
                 child: ListTile(
                   leading: const Icon(Icons.system_update),
                   title: Text('Hay una versión nueva de Nova: ${state.update!.version}'),
-                  subtitle: const Text('Ábrela en «Más → Versión de la app» para descargarla.'),
+                  subtitle: const Text('Toca aquí para actualizar.'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => onGoTo(3),
                 ),
               ),
             if (state.notice != null)
@@ -234,8 +225,8 @@ class TodayTab extends StatelessWidget {
             if (!state.online)
               EmptyNote(
                 state.canQueue
-                    ? 'Sin conexión con Nova: ves la última copia. Puedes crear y quitar recordatorios; suenan aquí al momento y Nova los aplica cuando esté encendido y con internet. Los temporizadores y posponer necesitan tu Wi-Fi.'
-                    : 'Sin conexión: ves la última copia. Para crear o cambiar cosas necesitas estar en tu Wi-Fi con Nova encendido.',
+                    ? 'Sin conexión: puedes crear y quitar recordatorios.'
+                    : 'Sin conexión: ves la última copia.',
               ),
           ],
         ),
@@ -269,14 +260,8 @@ class _AlarmBanner extends StatelessWidget {
       color = kPeach;
       fix = () => a.requestExactAlarms();
       fixLabel = 'Permitir';
-    } else if (a.scheduled == 0) {
-      text = 'Sin alarmas programadas en este celular (no hay recordatorios ni temporizadores próximos).';
-      color = kDim;
     } else {
-      final next = a.nextAlarm;
-      text =
-          '🔔 ${a.scheduled} alarma${a.scheduled == 1 ? '' : 's'} en este celular${next == null ? '' : ' · la próxima: ${whenText(next)}'}. Suenan aunque el PC esté apagado.';
-      color = kGreen;
+      return const SizedBox.shrink();
     }
     return Card(
       child: Padding(
@@ -293,6 +278,74 @@ class _AlarmBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Lo próximo que va a sonar, junto al logo (como la cabecera de Control en el PC).
+class _NextCard extends StatelessWidget {
+  const _NextCard({required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    DateTime? when;
+    var what = '';
+    for (final r in state.reminders) {
+      final at = nextOccurrence((r['occurrences'] as List?) ?? const [], now);
+      if (at != null && (when == null || at.isBefore(when))) {
+        when = at;
+        what = '${r['text']}';
+      }
+    }
+    for (final t in state.timers) {
+      final at = fromTs(t['when']);
+      if (at.isAfter(now) && (when == null || at.isBefore(when))) {
+        when = at;
+        what = '${t['text']}';
+      }
+    }
+    return Card(
+      color: const Color(0xCC3A3150),
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        leading: Image.asset('assets/logo.png', width: 52, height: 52),
+        title: Text(
+          when == null ? 'Nada pendiente' : 'Próximo: ${whenText(when, now)}',
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+        subtitle: when == null ? null : Text(what),
+      ),
+    );
+  }
+}
+
+class _Shortcut extends StatelessWidget {
+  const _Shortcut(this.icon, this.label, this.color, this.onTap);
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: color,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(18),
+      side: const BorderSide(color: Color(0x26CDD6F4)),
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 28),
+          const SizedBox(height: 6),
+          Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12)),
+        ],
+      ),
+    ),
+  );
 }
 
 class _NewReminder {

@@ -38,7 +38,7 @@ class _CloudFilesState extends State<CloudFiles> {
         });
       }
     } on Object {
-      if (mounted) setState(() => _error = 'No pude leer la nube. ¿Actualizaste el buzón?');
+      if (mounted) setState(() => _error = 'No pude leer la nube.');
     }
   }
 
@@ -62,7 +62,7 @@ class _CloudFilesState extends State<CloudFiles> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionTitle('En la nube (con el PC apagado)'),
+        const SectionTitle('En la nube'),
         TextButton.icon(onPressed: _load, icon: const Icon(Icons.refresh), label: const Text('Actualizar')),
         if (_error != null) EmptyNote(_error!) else if (_files.isEmpty) const EmptyNote('No hay archivos en la nube.'),
         for (final f in _files)

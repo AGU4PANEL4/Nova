@@ -88,6 +88,11 @@ class _MoreTabState extends State<MoreTab> {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
+        // con una versión nueva, la descarga va arriba: es a lo que lleva el aviso de «Hoy»
+        if (widget.state.update != null) ...[
+          const SectionTitle('Versión de la app'),
+          _VersionCard(state: widget.state),
+        ],
         const SectionTitle('Buscar en internet'),
         Row(
           children: [
@@ -155,11 +160,9 @@ class _MoreTabState extends State<MoreTab> {
                         ? 'Activa'
                         : 'Activa · el PC subió la agenda ${whenText(widget.state.cloudAt!)}'),
             ),
-            subtitle: Text(
-              widget.state.cloud == null
-                  ? 'Con la nube verías tu agenda desde cualquier red y con el PC apagado, y podrías crear recordatorios desde aquí. Actívala en Nova (PC): Ajustes → Avisos al celular → Nube. La app la recibe sola cuando estés en tu Wi-Fi.'
-                  : 'Un buzón cifrado en tu propia cuenta: solo tu PC y tus celulares pueden leerlo.',
-            ),
+            subtitle: widget.state.cloud == null
+                ? const Text('Actívala en el PC: Ajustes → Avisos al celular → Nube.')
+                : null,
             trailing: widget.state.cloud == null
                 ? null
                 : IconButton(
@@ -185,15 +188,9 @@ class _MoreTabState extends State<MoreTab> {
                   ? 'Aún no se ha ejecutado'
                   : 'Última: ${whenText(_bg!.at)}',
             ),
-            subtitle: Text(
-              _bg == null
-                  ? 'Android la ejecuta sola cada ~15 min con la app cerrada (necesita tu Wi-Fi y Nova encendido).'
-                  : (_bg!.reached
-                        ? 'Habló con Nova y reprogramó las alarmas.'
-                        : (_bg!.viaCloud
-                              ? 'No encontró a Nova; usó la copia de la nube y reprogramó las alarmas.'
-                              : 'No encontró a Nova ni la nube; se quedó con la última copia.')),
-            ),
+            subtitle: _bg != null && !_bg!.reached && !_bg!.viaCloud
+                ? const Text('No encontró a Nova ni la nube.')
+                : null,
             trailing: IconButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Actualizar',
@@ -201,11 +198,13 @@ class _MoreTabState extends State<MoreTab> {
             ),
           ),
         ),
-        const SectionTitle('Versión de la app'),
-        _VersionCard(state: widget.state),
+        if (widget.state.update == null) ...[
+          const SectionTitle('Versión de la app'),
+          _VersionCard(state: widget.state),
+        ],
         if (!online)
           const EmptyNote(
-            'Estas funciones necesitan estar en tu Wi-Fi con Nova encendido.',
+            'Necesita tu Wi-Fi y Nova encendido.',
           ),
       ],
     );

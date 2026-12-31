@@ -51,7 +51,7 @@ class _PairScreenState extends State<PairScreen> {
           Center(child: Image.asset('assets/logo.png', width: 96, height: 96)),
           const SizedBox(height: 12),
           const Text(
-            '1. Pon el celular en la misma Wi-Fi que tu PC.\n2. En Nova: Ajustes → Celular → «Vincular un celular».\n3. Escanea el QR.',
+            '1. Pon el celular en la misma Wi-Fi que tu PC.\n2. En Nova: Ajustes → Avisos al celular → «Vincular un celular».\n3. Escanea el QR.',
             style: TextStyle(color: kDim),
           ),
           const SizedBox(height: 14),
@@ -96,11 +96,6 @@ class _PairScreenState extends State<PairScreen> {
           FilledButton(
             onPressed: _busy ? null : () => _pair(_link.text),
             child: const Text('Vincular'),
-          ),
-          const SizedBox(height: 16),
-          const Text(
-            'La conexión usa HTTPS y solo acepta el certificado de tu Nova (su huella va en el QR). El código del QR vale una sola vez.',
-            style: TextStyle(color: kDim, fontSize: 12),
           ),
         ],
       ),
